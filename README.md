@@ -25,6 +25,9 @@ flowchart LR
 - [技术栈](#技术栈)
 - [适用场景](#适用场景)
 - [快速开始](#快速开始)
+  - [方式一：一键部署（Deploy to Cloudflare Workers）](#方式一一键部署deploy-to-cloudflare-workers)
+  - [方式二：本地 Wrangler CLI 手动部署](#方式二本地-wrangler-cli-手动部署)
+  - [方式三：GitHub Actions 推送即自动部署（开源仓库推荐）](#方式三github-actions-推送即自动部署开源仓库推荐)
 - [配置项说明](#配置项说明)
 - [使用流程](#使用流程)
 - [管理页面](#管理页面)
@@ -83,7 +86,44 @@ flowchart LR
 
 ## 快速开始
 
-### 1. 克隆并安装依赖
+> **前置条件**：需要一个 Cloudflare 账号；由于本项目使用 **Cloudflare Queues** 实现异步投递与重试，部署前需确保账号已开通 Workers Paid 计划（约 $5/月）。
+
+### 方式一：一键部署（Deploy to Cloudflare Workers）
+
+适合想快速跑起来、不想在本地折腾 CLI 的用户：
+
+1. **点击一键部署按钮**：
+
+   [![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/krapnikkk/Cloudflare-WeChat-Notifier)
+
+   按页面提示授权 GitHub，Cloudflare 会自动把本仓库克隆到你的 GitHub 账号下，并为你创建/绑定 Worker、D1 数据库和 Queue。
+
+2. **配置 3 个必填 Secrets**（否则访问接口会提示缺少必需绑定）：
+
+   进入 Cloudflare Dashboard → 刚创建的 Worker → **Settings → Variables and Secrets → Add**，依次添加以下 3 项（类型选 **Secret**，建议均使用高强度随机字符串）：
+   - `ADMIN_TOKEN`：保护管理页面、`/admin/*` 与 `/api/*`
+   - `WEBHOOK_SHARED_TOKEN`：外部系统调用 `/webhook/:source` 时的 `X-Webhook-Token`
+   - `BOT_STATE_ENC_KEY`：加密 D1 中保存的 bot 凭据（设置后请勿随意修改）
+
+3. **开启远程 D1 自动迁移并重新部署**：
+
+   一键部署默认只执行 `wrangler deploy`，不会自动建表。进入 Cloudflare Dashboard → 刚创建的 Worker → **Settings → Build**（Workers Builds），将 **Deploy command** 修改为：
+
+   ```bash
+   npm run deploy:all
+   ```
+
+   （等价于 `npx wrangler d1 migrations apply DB --remote && npx wrangler deploy`。）保存后手动触发一次重新部署，即可自动执行 `migrations/0001_init.sql` 与 `migrations/0002_indexes.sql`。
+
+4. **验证并开始使用**：
+   - 访问 `https://<your-worker>.workers.dev/healthz`，确认返回 `"database": "ok"`、`"queue": "configured"`；
+   - 打开 `https://<your-worker>.workers.dev/admin/dashboard?token=ADMIN_TOKEN`，按下方[使用流程](#使用流程)完成微信扫码登录与激活。
+
+---
+
+### 方式二：本地 Wrangler CLI 手动部署
+
+#### 1. 克隆并安装依赖
 
 ```bash
 git clone <your-repo-url>
@@ -91,14 +131,14 @@ cd ilink-cloudflare
 npm install
 ```
 
-### 2. 创建 Cloudflare 资源
+#### 2. 创建 Cloudflare 资源
 
 ```bash
 npx wrangler d1 create ilink-cloudflare
 npx wrangler queues create ilink-notification-queue
 ```
 
-### 3. 复制并填写 `wrangler.toml`
+#### 3. 复制并填写 `wrangler.toml`
 
 ```powershell
 Copy-Item wrangler.toml.example wrangler.toml
@@ -106,7 +146,7 @@ Copy-Item wrangler.toml.example wrangler.toml
 
 把上一步输出中的 D1 `database_id` 填回 `wrangler.toml`，并确认 queue 名与配置一致。
 
-### 4. 配置本地环境
+#### 4. 配置本地环境
 
 ```powershell
 Copy-Item .dev.vars.example .dev.vars
@@ -124,7 +164,7 @@ KEEPALIVE_INTERVAL_HOURS=24
 KEEPALIVE_TEXT=【保活提醒】请和微信 ClawBot 进行一次交互，保持 iLink 上下文可用。
 ```
 
-### 5. 配置 Cloudflare Secrets
+#### 5. 配置 Cloudflare Secrets
 
 ```bash
 npx wrangler secret put ADMIN_TOKEN
@@ -132,35 +172,53 @@ npx wrangler secret put WEBHOOK_SHARED_TOKEN
 npx wrangler secret put BOT_STATE_ENC_KEY
 ```
 
-### 6. 初始化数据库
+#### 6. 初始化数据库
 
 ```bash
 npm run cf:migrate:local
 npm run cf:migrate:remote
 ```
 
-### 7. 本地调试或部署
+#### 7. 本地调试或部署
 
 ```bash
 npm run dev
 npm run deploy
+# 或一条命令同步远程迁移并部署：
+npm run deploy:all
 ```
 
 部署成功后，你会得到一个 `https://<your-worker>.workers.dev` 地址。
 
-### 8. 可选：配置推送自动部署（GitHub Actions，不暴露个人资源 ID）
+---
 
-项目自带 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)：
-- `pull_request` 仅执行 `typecheck` 和 `test`；
-- 推送到 `main`（或手动触发 `workflow_dispatch`）在检查通过后，自动应用远程 D1 迁移并部署 Worker；
-- `wrangler.toml` 在仓库中始终保持占位符，真实资源 ID 通过 GitHub Secrets 在构建时临时注入，日志中的 `*.workers.dev` 地址与邮箱会自动脱敏；Fork 仓库未配置 Secrets 时会自动跳过部署。
+### 方式三：GitHub Actions 推送即自动部署（开源仓库推荐）
 
-在 GitHub 仓库的 **Settings → Secrets and variables → Actions → Repository secrets** 添加以下必填项即可启用：
+如果你维护的是**公开/开源仓库**，不希望把真实 `database_id` 写进仓库或把个人 `*.workers.dev` 域名暴露在公开 CI 日志里，推荐使用项目内置的 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) + [`scripts/ci-deploy.mjs`](scripts/ci-deploy.mjs)：
+
+- `pull_request` 仅执行 `typecheck` 和 `test`，不接触任何部署密钥；
+- 推送到 `main`（或手动触发 `workflow_dispatch`）且检查通过后，自动将 Secrets 注入临时配置，依次执行远程 D1 迁移和 Worker 部署；
+- 仓库中的 `wrangler.toml` 始终保持占位符，公开 CI 日志中的 `*.workers.dev` 域名、邮箱及资源 ID 会自动脱敏为 `***`；Fork 仓库未配置 Secrets 时自动跳过部署不报错。
+
+#### 1. 在 Cloudflare 创建最小权限 Account API Token
+
+先按「方式二」完成首次资源创建（或确认目标 Worker 已存在），然后前往 Cloudflare Dashboard → **Manage Account → Account API Tokens → Create Custom Token**，推荐使用**分层最小权限**（将 Worker 写权限严格锁定在单个项目，无法修改账号下其他 Worker）：
+
+| 策略 | 资源范围（Resource Scope） | 权限（Permissions） | 说明 |
+|---|---|---|---|
+| 策略 1 | 整个账户（Account） | `D1: Read`、`D1: Edit`、`Queues: Read`、`Queues: Edit`、`Account Settings: Read`、`Workers: Metadata Read-only`、`Workers Scripts: Read` | 仅放行账户级 D1 迁移、Queue 绑定与只读子域名查询，**不可修改任何 Worker** |
+| 策略 2 | 单个 Worker（选择 `ilink-cloudflare`） | `Workers: Editor` | 仅允许部署和更新 `ilink-cloudflare` 这一个 Worker |
+
+> 如果账号内只有这一个项目，也可以合并为单条「整个账户」策略：`Workers: Editor` + `D1: Read/Edit` + `Queues: Read/Edit` + `Account Settings: Read`。
+
+#### 2. 配置 GitHub Repository Secrets
+
+在 GitHub 仓库的 **Settings → Secrets and variables → Actions → Repository secrets** 添加以下配置：
 
 | Secret 名称 | 必填 | 说明 |
 |---|---|---|
-| `CLOUDFLARE_API_TOKEN` | 是 | Cloudflare Account API Token（最小权限：`Workers: Editor`（或旧版 `Workers Scripts: Edit`）、`D1: Edit`、`Queues: Edit`、`Account Settings: Read`） |
-| `CLOUDFLARE_ACCOUNT_ID` | 是 | Cloudflare Account ID |
+| `CLOUDFLARE_API_TOKEN` | 是 | 上一步创建的 Cloudflare Account API Token |
+| `CLOUDFLARE_ACCOUNT_ID` | 是 | Cloudflare Account ID（32 位十六进制字符串） |
 | `CLOUDFLARE_D1_DATABASE_ID` | 是 | D1 数据库 ID（UUID） |
 | `CF_WORKER_NAME` | 否 | 自定义 Worker 名称（默认 `ilink-cloudflare`） |
 | `CF_D1_DATABASE_NAME` | 否 | 自定义 D1 数据库名称（默认 `ilink-cloudflare`） |
@@ -294,6 +352,8 @@ curl "http://127.0.0.1:8787/admin/deliveries?token=ADMIN_TOKEN&limit=20&status=d
 | `src/lib/` | 加密、校验、页面模板、错误处理等基础能力 |
 | `src/queue/consumer.ts` | Queue 消费与重试流程 |
 | `migrations/` | D1 表结构与索引迁移（`0001_init.sql`、`0002_indexes.sql`） |
+| `scripts/ci-deploy.mjs` | GitHub Actions 隐私脱敏迁移与部署脚本 |
+| `.github/workflows/ci.yml` | CI 检查与 `main` 分支自动部署工作流 |
 | `test/` | Vitest 测试用例 |
 
 ---
@@ -304,6 +364,7 @@ curl "http://127.0.0.1:8787/admin/deliveries?token=ADMIN_TOKEN&limit=20&status=d
 |---|---|
 | `npm run dev` | 本地启动 Worker |
 | `npm run deploy` | 部署到 Cloudflare Workers |
+| `npm run deploy:all` | 先应用远程 D1 迁移再部署到 Cloudflare Workers |
 | `npm run typecheck` | 执行 TypeScript 类型检查 |
 | `npm test` | 执行测试 |
 | `npm run test:watch` | 监听模式运行测试 |

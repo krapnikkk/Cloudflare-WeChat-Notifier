@@ -1,4 +1,217 @@
+import { ICONS, renderAdminDocument } from "./admin-ui";
 import { escapeHtml, serializeForScript } from "./html";
+
+const LOG_PAGE_STYLES = `
+.status-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.status-tab {
+  min-height: 34px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.status-tab:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.status-tab[aria-pressed="true"] {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  border-color: transparent;
+}
+
+.filters-bar {
+  padding: 0 clamp(16px, 2vw, 22px) clamp(16px, 2vw, 22px);
+  display: grid;
+  gap: 12px;
+}
+
+.filters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 12px;
+}
+
+.api-disclosure {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  padding: 10px 14px;
+}
+
+.api-disclosure summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.api-disclosure summary::-webkit-details-marker {
+  display: none;
+}
+
+.api-disclosure[open] summary {
+  margin-bottom: 10px;
+  color: var(--text);
+}
+
+.api-disclosure-body {
+  display: grid;
+  gap: 8px;
+}
+
+.api-disclosure-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.api-disclosure-row input {
+  flex: 1 1 280px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.credential-note {
+  font-size: 12.5px;
+  color: var(--warning-ink);
+}
+
+.bulk-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius-md);
+  background: var(--warning-bg);
+  color: var(--warning-ink);
+}
+
+.bulk-actions[hidden] {
+  display: none;
+}
+
+.bulk-actions p {
+  color: inherit;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.log-table {
+  min-width: 900px;
+}
+
+.select-cell {
+  width: 44px;
+}
+
+input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  margin: 2px 0;
+  cursor: pointer;
+}
+
+.text-preview {
+  max-width: 300px;
+  color: var(--text);
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pagination-summary {
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.detail-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+@container (width < 760px) {
+  .log-table,
+  .log-table tbody,
+  .log-table tr,
+  .log-table td {
+    display: block;
+    min-width: 0;
+    width: 100%;
+  }
+  .log-table thead {
+    display: none;
+  }
+  .log-table tbody {
+    display: grid;
+    gap: 10px;
+    padding: 10px;
+  }
+  .log-table tbody tr {
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+  }
+  .log-table tbody td {
+    display: grid;
+    grid-template-columns: 82px minmax(0, 1fr);
+    gap: 8px;
+    padding: 6px 0;
+    border: 0;
+  }
+  .log-table tbody td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 12px;
+  }
+  .log-table tbody td[colspan] {
+    display: block;
+  }
+  .log-table tbody td[colspan]::before {
+    content: none;
+  }
+}
+`;
 
 export const renderDeliveryLogPage = (input: {
   adminToken: string;
@@ -8,524 +221,40 @@ export const renderDeliveryLogPage = (input: {
   initialPage: number;
   initialRefreshSeconds: number;
 }): string => {
-  const escapedToken = escapeHtml(input.adminToken);
-  const escapedStatus = escapeHtml(input.initialStatus ?? "");
+  const encodedToken = escapeHtml(encodeURIComponent(input.adminToken));
   const escapedSource = escapeHtml(input.initialSource ?? "");
+  const dashboardHref = `/admin/dashboard?token=${encodedToken}`;
+  const qrcodeHref = `/admin/bot/login/qrcode/page?token=${encodedToken}`;
 
-  return `<!doctype html>
-<html lang="zh-CN">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>投递日志中心</title>
-    <style>
-      :root {
-        color-scheme: light;
-        --bg: #f6f8fc;
-        --card: rgba(255, 255, 255, 0.9);
-        --line: #d6dfeb;
-        --text: #16202f;
-        --muted: #556273;
-        --accent: #0f766e;
-        --accent-soft: #dff5f2;
-        --shadow: 0 24px 80px rgba(24, 39, 75, 0.12);
-      }
-      * { box-sizing: border-box; }
-      html {
-        overflow-x: hidden;
-      }
-      body {
-        margin: 0;
-        font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-        color: var(--text);
-        background:
-          radial-gradient(circle at top left, #edf8f5 0%, transparent 34%),
-          radial-gradient(circle at top right, #eaf0ff 0%, transparent 28%),
-          var(--bg);
-        overflow-x: hidden;
-      }
-      .shell {
-        min-height: 100vh;
-        padding: clamp(12px, 2vw, 24px);
-      }
-      .stack {
-        width: min(1280px, 100%);
-        margin: 0 auto;
-        display: grid;
-        gap: 20px;
-      }
-      .card {
-        background: var(--card);
-        border: 1px solid rgba(214, 223, 235, 0.88);
-        backdrop-filter: blur(10px);
-        border-radius: 24px;
-        box-shadow: var(--shadow);
-      }
-      .hero {
-        padding: clamp(20px, 3vw, 28px);
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
-        gap: 16px;
-        flex-wrap: wrap;
-      }
-      .hero > div:first-child {
-        flex: 1 1 420px;
-        min-width: 0;
-      }
-      h1 {
-        margin: 0 0 8px;
-        font-size: clamp(28px, 4vw, 32px);
-        line-height: 1.15;
-      }
-      p {
-        margin: 0;
-        color: var(--muted);
-        line-height: 1.7;
-        overflow-wrap: anywhere;
-      }
-      .pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        margin-top: 14px;
-        padding: 10px 14px;
-        border-radius: 999px;
-        background: var(--accent-soft);
-        color: var(--accent);
-        font-weight: 600;
-      }
-      .filters {
-        padding: 0 clamp(20px, 3vw, 28px) clamp(20px, 3vw, 28px);
-        display: grid;
-        gap: 14px;
-      }
-      .filters-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-        gap: 14px;
-      }
-      label {
-        display: grid;
-        gap: 8px;
-        font-size: 13px;
-        color: var(--muted);
-        font-weight: 600;
-      }
-      input:not([type="checkbox"]),
-      select {
-        width: 100%;
-        border: 1px solid var(--line);
-        border-radius: 14px;
-        padding: 12px 14px;
-        background: #fff;
-        color: var(--text);
-        font: inherit;
-        min-width: 0;
-      }
-      .actions {
-        display: flex;
-        gap: 12px;
-        flex-wrap: wrap;
-        align-items: center;
-        min-width: 0;
-      }
-      button,
-      a.button {
-        appearance: none;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        border: 0;
-        border-radius: 999px;
-        padding: 12px 18px;
-        min-height: 46px;
-        background: var(--text);
-        color: #fff;
-        text-decoration: none;
-        cursor: pointer;
-        font-weight: 700;
-        font-size: 14px;
-        line-height: 1.2;
-        text-align: center;
-        white-space: nowrap;
-        max-width: 100%;
-        touch-action: manipulation;
-        transition: transform 160ms ease, box-shadow 160ms ease, background 160ms ease, border-color 160ms ease;
-      }
-      button.secondary,
-      a.secondary {
-        background: transparent;
-        color: var(--text);
-        border: 1px solid var(--line);
-      }
-      button:not(:disabled):hover,
-      a.button:hover {
-        box-shadow: 0 10px 22px rgba(22, 32, 47, 0.14);
-        transform: translateY(-1px);
-      }
-      button.secondary:not(:disabled):hover,
-      a.secondary:hover {
-        background: #ffffff;
-        border-color: #aebdcd;
-      }
-      button.danger {
-        background: #b91c1c;
-      }
-      button.danger:not(:disabled):hover {
-        background: #991b1b;
-      }
-      .table-card {
-        overflow: hidden;
-        min-width: 0;
-      }
-      .section-head {
-        padding: 22px 24px 0;
-        display: flex;
-        align-items: flex-start;
-        justify-content: space-between;
-        gap: 14px;
-      }
-      .section-head > div {
-        min-width: 0;
-      }
-      .section-head h2 {
-        margin: 0 0 6px;
-        font-size: 22px;
-      }
-      .section-head p {
-        font-size: 14px;
-      }
-      .select-all-page-btn {
-        min-height: 40px;
-        padding: 9px 12px;
-      }
-      .bulk-actions {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 14px;
-        margin: 16px 24px 0;
-        padding: 14px 16px;
-        border: 1px solid #fed7aa;
-        border-radius: 16px;
-        background: #fff7ed;
-      }
-      .bulk-actions[hidden] {
-        display: none;
-      }
-      .bulk-actions p {
-        font-size: 13px;
-      }
-      .bulk-actions-controls {
-        display: flex;
-        gap: 10px;
-        flex-wrap: wrap;
-      }
-      .table-wrap {
-        padding: 18px 24px 24px;
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
-      }
-      .pagination {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 14px;
-        padding: 0 24px 24px;
-      }
-      .pagination-summary {
-        color: var(--muted);
-        font-size: 14px;
-      }
-      .pagination-actions {
-        display: flex;
-        gap: 10px;
-        flex-wrap: wrap;
-      }
-      .pagination-actions button {
-        min-width: 96px;
-      }
-      table {
-        width: 100%;
-        min-width: 920px;
-        border-collapse: collapse;
-      }
-      th,
-      td {
-        text-align: left;
-        padding: 14px 12px;
-        border-bottom: 1px solid #edf1f7;
-        vertical-align: top;
-        font-size: 14px;
-      }
-      th {
-        color: var(--muted);
-        font-weight: 700;
-        white-space: nowrap;
-      }
-      .select-cell {
-        width: 46px;
-      }
-      input[type="checkbox"] {
-        width: 18px;
-        height: 18px;
-        margin: 2px 0;
-        padding: 0;
-        accent-color: var(--accent);
-      }
-      tbody tr {
-        transition: background 160ms ease;
-      }
-      tbody tr:hover,
-      tbody tr.selected {
-        background: #f8fafc;
-      }
-      td code {
-        font-size: 12px;
-        overflow-wrap: anywhere;
-      }
-      .badge {
-        display: inline-flex;
-        padding: 6px 10px;
-        border-radius: 999px;
-        font-size: 12px;
-        font-weight: 700;
-      }
-      .badge.queued { background: #e0f2fe; color: #075985; }
-      .badge.retrying { background: #fef3c7; color: #92400e; }
-      .badge.delivered { background: #dcfce7; color: #166534; }
-      .badge.failed { background: #fee2e2; color: #991b1b; }
-      .text-preview {
-        max-width: 280px;
-        color: var(--text);
-        line-height: 1.6;
-        word-break: break-word;
-      }
-      .row-actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-      }
-      .row-actions button {
-        min-height: 40px;
-        padding: 9px 12px;
-      }
-      .mono {
-        font-family: Consolas, "SFMono-Regular", monospace;
-        background: #f4f7fb;
-        border-radius: 8px;
-        padding: 2px 6px;
-      }
-      .detail-box {
-        display: grid;
-        gap: 14px;
-      }
-      .detail-dialog {
-        width: min(760px, calc(100vw - 32px));
-        max-height: min(82dvh, 860px);
-        padding: 0;
-        border: 1px solid var(--line);
-        border-radius: 24px;
-        background: var(--card);
-        color: var(--text);
-        box-shadow: var(--shadow);
-      }
-      .detail-dialog::backdrop {
-        background: rgba(15, 23, 42, 0.52);
-        backdrop-filter: blur(2px);
-      }
-      .detail-dialog-head {
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
-        gap: 16px;
-        padding: 22px 24px 0;
-      }
-      .detail-dialog-head h2 {
-        margin: 0 0 6px;
-        font-size: 22px;
-      }
-      .detail-dialog-content {
-        max-height: min(66dvh, 700px);
-        overflow: auto;
-        padding: 18px 24px 24px;
-      }
-      .detail-state {
-        padding: 14px 16px;
-        border-radius: 16px;
-        background: #f8fafc;
-        border: 1px solid var(--line);
-        color: var(--muted);
-        overflow-wrap: anywhere;
-      }
-      pre {
-        margin: 0;
-        padding: 18px;
-        border-radius: 18px;
-        background: #111827;
-        color: #e5eefb;
-        overflow: auto;
-        min-height: 240px;
-        max-height: min(50dvh, 560px);
-        max-width: 100%;
-        font-size: 13px;
-        line-height: 1.6;
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-      }
-      .tiny {
-        font-size: 13px;
-        color: var(--muted);
-      }
-      .credential-note {
-        margin: 0;
-        color: #92400e;
-        font-size: 13px;
-      }
-      button:disabled {
-        cursor: not-allowed;
-        opacity: 0.58;
-      }
-      button:focus-visible,
-      a.button:focus-visible,
-      input:focus-visible,
-      select:focus-visible {
-        outline: 3px solid rgba(15, 118, 110, 0.28);
-        outline-offset: 2px;
-      }
-      @media (max-width: 720px) {
-        .stack {
-          gap: 14px;
-        }
-        .card {
-          border-radius: 20px;
-        }
-        .actions {
-          width: 100%;
-        }
-        .actions > * {
-          flex: 1 1 100%;
-        }
-        .section-head {
-          align-items: stretch;
-          flex-direction: column;
-        }
-        .select-all-page-btn {
-          width: 100%;
-        }
-        .bulk-actions {
-          align-items: stretch;
-          flex-direction: column;
-          margin: 14px 18px 0;
-        }
-        .bulk-actions-controls {
-          display: grid;
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-          width: 100%;
-        }
-        .bulk-actions-controls button {
-          width: 100%;
-        }
-        .table-wrap,
-        .pagination,
-        .detail-dialog-head,
-        .detail-dialog-content {
-          padding-left: 18px;
-          padding-right: 18px;
-        }
-        .pagination {
-          align-items: stretch;
-          flex-direction: column;
-          gap: 10px;
-          padding-bottom: 18px;
-        }
-        .pagination-actions {
-          display: grid;
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-          width: 100%;
-        }
-        .pagination-actions button {
-          width: 100%;
-        }
-        .detail-dialog {
-          width: min(100vw - 20px, 760px);
-          border-radius: 20px;
-        }
-        .detail-dialog-head {
-          gap: 12px;
-        }
-        table,
-        tbody,
-        tr,
-        td {
-          display: block;
-          min-width: 0;
-          width: 100%;
-        }
-        thead {
-          position: absolute;
-          width: 1px;
-          height: 1px;
-          overflow: hidden;
-          clip: rect(0 0 0 0);
-        }
-        tbody {
-          display: grid;
-          gap: 14px;
-        }
-        tbody tr {
-          padding: 14px;
-          border: 1px solid var(--line);
-          border-radius: 16px;
-        }
-        tbody td {
-          display: grid;
-          grid-template-columns: 88px minmax(0, 1fr);
-          gap: 10px;
-          padding: 8px 0;
-          border: 0;
-        }
-        tbody td::before {
-          content: attr(data-label);
-          color: var(--muted);
-          font-weight: 700;
-        }
-        tbody td[colspan]::before {
-          content: none;
-        }
-      }
-      @media (prefers-reduced-motion: reduce) {
-        *,
-        *::before,
-        *::after {
-          transition: none !important;
-        }
-        button:not(:disabled):hover,
-        a.button:hover {
-          transform: none;
-        }
-      }
-    </style>
-  </head>
-  <body>
-    <main class="shell">
+  const bodyHtml = `
       <div class="stack">
         <section class="card">
-          <div class="hero">
-            <div>
+          <div class="page-head">
+            <div class="page-head-copy">
               <h1>投递日志中心</h1>
               <p>支持状态与来源筛选、分页检索、自动刷新、单条详情查看，以及失败重发与已结束日志批量清理。</p>
-              <div class="pill" id="status-pill" aria-live="polite">正在准备日志视图...</div>
+              <div class="pill" id="status-pill" data-tone="info" aria-live="polite">
+                <span class="status-dot"></span>
+                <span id="status-pill-text">正在准备日志视图...</span>
+              </div>
             </div>
             <div class="actions">
-              <a class="button secondary" href="/admin/dashboard?token=${escapedToken}">返回管理主页</a>
-              <a class="button secondary" href="/admin/bot/login/qrcode/page?token=${escapedToken}">登录二维码页</a>
-              <button id="refresh-btn">手动刷新</button>
+              <a class="button secondary" href="${dashboardHref}">返回管理主页</a>
+              <a class="button secondary" href="${qrcodeHref}">${ICONS.qrcode}<span>扫码登录</span></a>
+              <button type="button" class="secondary" id="compensate-btn">${ICONS.bolt}<span>补偿滞留</span></button>
+              <button type="button" id="refresh-btn">${ICONS.refresh}<span>手动刷新</span></button>
             </div>
           </div>
 
-          <div class="filters">
+          <div class="filters-bar">
+            <div class="status-tabs" role="group" aria-label="快捷状态筛选">
+              <button type="button" class="status-tab" data-status-tab="" aria-pressed="false">全部</button>
+              <button type="button" class="status-tab" data-status-tab="queued" aria-pressed="false">queued</button>
+              <button type="button" class="status-tab" data-status-tab="retrying" aria-pressed="false">retrying</button>
+              <button type="button" class="status-tab" data-status-tab="delivered" aria-pressed="false">delivered</button>
+              <button type="button" class="status-tab" data-status-tab="failed" aria-pressed="false">failed</button>
+            </div>
+
             <div class="filters-grid">
               <label>
                 状态
@@ -539,10 +268,10 @@ export const renderDeliveryLogPage = (input: {
               </label>
               <label>
                 Source
-                <input id="source-input" placeholder="例如 github / admin" value="${escapedSource}" />
+                <input id="source-input" placeholder="例如 github / admin / keepalive" value="${escapedSource}" />
               </label>
               <label>
-                数量
+                每页数量
                 <select id="limit-input">
                   <option value="10">10</option>
                   <option value="20">20</option>
@@ -560,95 +289,118 @@ export const renderDeliveryLogPage = (input: {
                   <option value="30">30 秒</option>
                 </select>
               </label>
-              <label>
-                当前 API
-                <input id="api-url" readonly aria-describedby="credential-note" />
-              </label>
+            </div>
+
+            <div class="actions">
+              <button type="button" id="apply-btn">应用筛选</button>
+              <button type="button" class="secondary" id="reset-filters-btn">重置筛选</button>
+            </div>
+
+            <details class="api-disclosure">
+              <summary>
+                <span>API 调试地址与凭证复制</span>
+                <span class="tiny">展开查看</span>
+              </summary>
+              <div class="api-disclosure-body">
+                <div class="api-disclosure-row">
+                  <input id="api-url" readonly aria-label="当前 API 预览地址" aria-describedby="credential-note" />
+                  <button type="button" class="secondary sm" id="copy-url-btn">${ICONS.copy}<span>复制含凭证地址</span></button>
+                </div>
+                <p class="credential-note" id="credential-note">页面默认隐藏管理 token；复制的完整地址包含凭证，请勿转发或粘贴到公开位置。</p>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <section class="card section">
+          <div class="section-head">
+            <div>
+              <h2 id="log-table-heading">投递记录</h2>
+              <p id="table-subtitle">正在加载...</p>
+            </div>
+            <div class="section-actions">
+              <button type="button" class="secondary sm" id="select-all-page-btn" disabled>全选本页</button>
+            </div>
+          </div>
+
+          <div class="bulk-actions" id="bulk-actions" hidden>
+            <p id="bulk-selection-summary" aria-live="polite">已选择 0 条日志。</p>
+            <div class="actions">
+              <button type="button" class="secondary sm" id="bulk-replay-btn" disabled>${ICONS.refresh}<span>批量重发失败项</span></button>
+              <button type="button" class="danger sm" id="bulk-delete-btn" disabled>${ICONS.trash}<span>删除已结束日志</span></button>
+            </div>
+          </div>
+
+          <div class="table-wrap" tabindex="0" role="region" aria-labelledby="log-table-heading">
+            <table class="log-table">
+              <thead>
+                <tr>
+                  <th class="select-cell">选择</th>
+                  <th>时间</th>
+                  <th>状态</th>
+                  <th>Source</th>
+                  <th>消息预览</th>
+                  <th>尝试</th>
+                  <th>响应</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="delivery-body">
+                <tr>
+                  <td colspan="8" class="tiny">暂无数据</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <nav class="pagination" aria-label="日志分页">
+            <p class="pagination-summary" id="pagination-summary" aria-live="polite">正在准备分页...</p>
+            <div class="actions">
+              <button type="button" class="secondary sm" id="prev-page-btn" disabled>上一页</button>
+              <button type="button" class="secondary sm" id="next-page-btn" disabled>下一页</button>
+            </div>
+          </nav>
+        </section>
+
+        <dialog class="detail-dialog" id="detail-dialog" closedby="any" aria-labelledby="detail-dialog-title">
+          <div class="dialog-head">
+            <div>
+              <h2 id="detail-dialog-title">投递详情</h2>
+              <p class="tiny" id="detail-state" aria-live="polite">还没有选中的日志。</p>
             </div>
             <div class="actions">
-              <button id="apply-btn">应用筛选</button>
-              <button class="secondary" id="copy-url-btn">复制含凭证地址</button>
+              <button type="button" class="secondary sm" id="detail-copy-btn">${ICONS.copy}<span>复制 JSON</span></button>
+              <button type="button" class="secondary sm" id="detail-close-btn">${ICONS.close}<span>关闭</span></button>
             </div>
-            <p class="credential-note" id="credential-note">页面默认隐藏管理 token；复制的完整地址包含凭证，请勿转发或粘贴到公开位置。</p>
           </div>
-        </section>
-
-        <section class="card table-card">
-            <div class="section-head">
-              <div>
-                <h2>最近日志</h2>
-                <p id="table-subtitle">正在加载...</p>
-              </div>
-              <button class="secondary select-all-page-btn" id="select-all-page-btn" type="button" disabled>全选本页</button>
-            </div>
-            <div class="bulk-actions" id="bulk-actions" hidden>
-              <p id="bulk-selection-summary" aria-live="polite">已选择 0 条日志。</p>
-              <div class="bulk-actions-controls">
-                <button class="secondary" id="bulk-replay-btn" type="button" disabled>批量重发失败项</button>
-                <button class="danger" id="bulk-delete-btn" type="button" disabled>删除已结束日志</button>
-              </div>
-            </div>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th class="select-cell">选择</th>
-                    <th>时间</th>
-                    <th>状态</th>
-                    <th>Source</th>
-                    <th>消息预览</th>
-                    <th>尝试</th>
-                    <th>响应</th>
-                    <th>详情</th>
-                  </tr>
-                </thead>
-                <tbody id="delivery-body">
-                  <tr>
-                    <td colspan="8" class="tiny">暂无数据</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            <nav class="pagination" aria-label="日志分页">
-              <p class="pagination-summary" id="pagination-summary" aria-live="polite">正在准备分页...</p>
-              <div class="pagination-actions">
-                <button class="secondary" id="prev-page-btn" type="button" disabled>上一页</button>
-                <button class="secondary" id="next-page-btn" type="button" disabled>下一页</button>
-              </div>
-            </nav>
-        </section>
-
-        <dialog class="detail-dialog" id="detail-dialog" aria-label="投递详情">
-          <div class="detail-dialog-head">
-            <div>
-              <h2>详情面板</h2>
-              <p>点击日志行里的“查看”按钮，可加载单条投递详情。</p>
-            </div>
-            <button class="secondary" id="detail-close-btn" type="button">关闭</button>
-          </div>
-          <div class="detail-dialog-content">
-            <div class="detail-box">
-              <div class="detail-state" id="detail-state" aria-live="polite">还没有选中的日志。</div>
-              <pre id="detail-json">{}</pre>
-            </div>
+          <div class="dialog-body">
+            <div class="detail-summary" id="detail-summary"></div>
+            <pre class="json-view" id="detail-json">{}</pre>
           </div>
         </dialog>
-      </div>
-    </main>
 
-    <script>
-      const adminToken = ${serializeForScript(input.adminToken)};
+        <dialog class="confirm-dialog" id="confirm-delete-dialog" closedby="any" aria-labelledby="confirm-delete-title">
+          <div class="dialog-head">
+            <h2 id="confirm-delete-title">确认删除已结束日志</h2>
+            <button type="button" class="secondary sm" id="confirm-delete-close-btn">${ICONS.close}</button>
+          </div>
+          <div class="dialog-body">
+            <p id="confirm-delete-text"></p>
+            <p class="tiny">注意：仅 <code>delivered</code> 和 <code>failed</code> 状态的记录会被删除；删除会同时移除对应的幂等键记录。</p>
+          </div>
+          <div class="dialog-foot">
+            <button type="button" class="secondary" id="confirm-delete-cancel-btn">取消</button>
+            <button type="button" class="danger" id="confirm-delete-ok-btn">${ICONS.trash}<span>确认删除</span></button>
+          </div>
+        </dialog>
+      </div>`;
+
+  const scriptCode = `
       const initialStatus = ${serializeForScript(input.initialStatus ?? "")};
       const initialSource = ${serializeForScript(input.initialSource ?? "")};
       const initialLimit = ${serializeForScript(String(input.initialLimit))};
       const initialPage = ${serializeForScript(String(input.initialPage))};
       const initialRefreshSeconds = ${serializeForScript(String(input.initialRefreshSeconds))};
-      const authHeaders = (extra = {}) => ({ Authorization: "Bearer " + adminToken, ...extra });
-      const formatTimestamp = (value) => {
-        if (!value) return "-";
-        const parsed = new Date(value);
-        return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString("zh-CN", { hour12: false });
-      };
 
       const statusInput = document.getElementById("status-input");
       const sourceInput = document.getElementById("source-input");
@@ -656,9 +408,12 @@ export const renderDeliveryLogPage = (input: {
       const refreshSecondsInput = document.getElementById("refresh-seconds-input");
       const apiUrlInput = document.getElementById("api-url");
       const applyBtn = document.getElementById("apply-btn");
+      const resetFiltersBtn = document.getElementById("reset-filters-btn");
       const refreshBtn = document.getElementById("refresh-btn");
+      const compensateBtn = document.getElementById("compensate-btn");
       const copyUrlBtn = document.getElementById("copy-url-btn");
       const statusPill = document.getElementById("status-pill");
+      const statusPillText = document.getElementById("status-pill-text");
       const tableSubtitle = document.getElementById("table-subtitle");
       const deliveryBody = document.getElementById("delivery-body");
       const selectAllPageBtn = document.getElementById("select-all-page-btn");
@@ -671,8 +426,16 @@ export const renderDeliveryLogPage = (input: {
       const nextPageBtn = document.getElementById("next-page-btn");
       const detailDialog = document.getElementById("detail-dialog");
       const detailCloseBtn = document.getElementById("detail-close-btn");
+      const detailCopyBtn = document.getElementById("detail-copy-btn");
       const detailState = document.getElementById("detail-state");
+      const detailSummary = document.getElementById("detail-summary");
       const detailJson = document.getElementById("detail-json");
+      const confirmDeleteDialog = document.getElementById("confirm-delete-dialog");
+      const confirmDeleteText = document.getElementById("confirm-delete-text");
+      const confirmDeleteCloseBtn = document.getElementById("confirm-delete-close-btn");
+      const confirmDeleteCancelBtn = document.getElementById("confirm-delete-cancel-btn");
+      const confirmDeleteOkBtn = document.getElementById("confirm-delete-ok-btn");
+      const statusTabs = Array.from(document.querySelectorAll("button[data-status-tab]"));
 
       let autoRefreshTimer = null;
       let detailTrigger = null;
@@ -680,21 +443,16 @@ export const renderDeliveryLogPage = (input: {
       let totalPages = 1;
       let isLoading = false;
       let isBulkActionLoading = false;
+      let latestDetailJson = "{}";
       const selectedDeliveryIds = new Set();
 
-      const escapeHtml = (value) =>
-        value
-          .replaceAll("&", "&amp;")
-          .replaceAll("<", "&lt;")
-          .replaceAll(">", "&gt;")
-          .replaceAll('"', "&quot;")
-          .replaceAll("'", "&#39;");
+      setupDialogLightDismiss(detailDialog);
+      setupDialogLightDismiss(confirmDeleteDialog);
 
-      const badgeClass = (status) => {
-        if (status === "queued" || status === "retrying" || status === "delivered" || status === "failed") {
-          return status;
-        }
-        return "queued";
+      const syncStatusTabs = () => {
+        statusTabs.forEach((tab) => {
+          tab.setAttribute("aria-pressed", String((tab.getAttribute("data-status-tab") || "") === statusInput.value));
+        });
       };
 
       const buildApiUrl = (includeToken = false) => {
@@ -783,9 +541,8 @@ export const renderDeliveryLogPage = (input: {
       };
 
       const setPageState = (text, tone) => {
-        statusPill.textContent = text;
-        statusPill.style.background = tone === "error" ? "#fee2e2" : tone === "success" ? "#dcfce7" : "#dff5f2";
-        statusPill.style.color = tone === "error" ? "#991b1b" : tone === "success" ? "#166534" : "#0f766e";
+        statusPill.setAttribute("data-tone", tone || "info");
+        statusPillText.textContent = text;
       };
 
       const renderRows = (items) => {
@@ -806,17 +563,18 @@ export const renderDeliveryLogPage = (input: {
           .map((item) => {
             const preview = item.text.length > 80 ? item.text.slice(0, 80) + "..." : item.text;
             const responseCode = item.responseCode ?? "-";
+            const rel = formatRelativeTime(item.createdAt);
             return '<tr>'
               + '<td class="select-cell" data-label="选择"><input type="checkbox" data-bulk-delivery-id="' + escapeHtml(item.deliveryId) + '" data-bulk-delivery-status="' + escapeHtml(item.status) + '" aria-label="选择日志 ' + escapeHtml(item.deliveryId) + '"' + (selectedDeliveryIds.has(item.deliveryId) ? ' checked' : '') + ' /></td>'
-              + '<td data-label="时间"><div title="' + escapeHtml(item.createdAt) + '">' + escapeHtml(formatTimestamp(item.createdAt)) + '</div><div class="tiny"><code class="mono">' + escapeHtml(item.deliveryId) + '</code></div></td>'
+              + '<td data-label="时间"><div class="tabular" title="' + escapeHtml(item.createdAt) + '">' + escapeHtml(formatTimestamp(item.createdAt)) + '</div><div class="tiny">' + (rel ? escapeHtml(rel) + ' · ' : '') + '<code class="mono">' + escapeHtml(item.deliveryId) + '</code></div></td>'
               + '<td data-label="状态"><span class="badge ' + badgeClass(item.status) + '">' + escapeHtml(item.status) + '</span></td>'
-              + '<td data-label="Source">' + escapeHtml(item.source) + '</td>'
+              + '<td data-label="Source"><code>' + escapeHtml(item.source) + '</code></td>'
               + '<td data-label="消息预览"><div class="text-preview">' + escapeHtml(preview) + '</div></td>'
-              + '<td data-label="尝试">' + escapeHtml(String(item.attempts)) + '</td>'
-              + '<td data-label="响应">' + escapeHtml(String(responseCode)) + '</td>'
-              + '<td data-label="详情"><div class="row-actions">'
-              + '<button class="secondary" data-delivery-id="' + escapeHtml(item.deliveryId) + '">查看</button>'
-              + (item.status === "failed" ? '<button data-replay-delivery-id="' + escapeHtml(item.deliveryId) + '">重发</button>' : '')
+              + '<td data-label="尝试" class="tabular">' + escapeHtml(String(item.attempts)) + '</td>'
+              + '<td data-label="响应" class="tabular">' + escapeHtml(String(responseCode)) + '</td>'
+              + '<td data-label="操作"><div class="row-actions">'
+              + '<button type="button" class="secondary sm" data-delivery-id="' + escapeHtml(item.deliveryId) + '">查看</button>'
+              + (item.status === "failed" ? '<button type="button" class="sm" data-replay-delivery-id="' + escapeHtml(item.deliveryId) + '">重发</button>' : '')
               + '</div></td>'
               + '</tr>';
           })
@@ -869,8 +627,11 @@ export const renderDeliveryLogPage = (input: {
           clearSelection();
           await loadDeliveries();
           setPageState("消息已重新入队：" + deliveryId, "success");
+          showToast("消息已重新入队", "success");
         } catch (error) {
-          setPageState("重发失败：" + (error instanceof Error ? error.message : "网络请求失败"), "error");
+          const msg = error instanceof Error ? error.message : "网络请求失败";
+          setPageState("重发失败：" + msg, "error");
+          showToast("重发失败：" + msg, "error");
         } finally {
           button.disabled = false;
           button.textContent = originalText;
@@ -885,16 +646,12 @@ export const renderDeliveryLogPage = (input: {
         applyBtn.disabled = true;
         refreshBtn.disabled = true;
         updateBulkActions();
-        const originalText = bulkReplayBtn.textContent;
-        bulkReplayBtn.textContent = "重发中...";
         setPageState("正在重发选中的失败消息...", "info");
 
         try {
           const response = await fetch("/admin/deliveries/batch/replay", {
             method: "POST",
-            headers: authHeaders({
-              "Content-Type": "application/json"
-            }),
+            headers: authHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify({ deliveryIds })
           });
           const payload = await response.json();
@@ -903,39 +660,32 @@ export const renderDeliveryLogPage = (input: {
           const replayed = items.filter((item) => item.replayed).length;
           clearSelection();
           await loadDeliveries();
-          setPageState("已重发 " + replayed + " 条；" + (items.length - replayed) + " 条未重发（仅 failed 可重发）。", replayed > 0 ? "success" : "info");
+          const summary = "已重发 " + replayed + " 条；" + (items.length - replayed) + " 条未重发（仅 failed 可重发）。";
+          setPageState(summary, replayed > 0 ? "success" : "info");
+          showToast(summary, replayed > 0 ? "success" : "info");
         } catch (error) {
-          setPageState("批量重发失败：" + (error instanceof Error ? error.message : "网络请求失败"), "error");
+          const msg = error instanceof Error ? error.message : "网络请求失败";
+          setPageState("批量重发失败：" + msg, "error");
+          showToast("批量重发失败：" + msg, "error");
         } finally {
           isBulkActionLoading = false;
-          bulkReplayBtn.textContent = originalText;
           applyBtn.disabled = false;
           refreshBtn.disabled = false;
           updateBulkActions();
         }
       };
 
-      const deleteSelectedDeliveries = async () => {
-        const deliveryIds = getSelectedDeliveryIds();
-        if (!deliveryIds.length) return;
-        if (!window.confirm("确定删除已选的 " + deliveryIds.length + " 条日志吗？只有 delivered 和 failed 日志会被删除；排队或重试中的投递不会受影响。删除会同时移除对应的幂等记录。")) {
-          return;
-        }
-
+      const executeDeleteSelectedDeliveries = async (deliveryIds) => {
         isBulkActionLoading = true;
         applyBtn.disabled = true;
         refreshBtn.disabled = true;
         updateBulkActions();
-        const originalText = bulkDeleteBtn.textContent;
-        bulkDeleteBtn.textContent = "删除中...";
         setPageState("正在删除已结束日志...", "info");
 
         try {
           const response = await fetch("/admin/deliveries/batch/delete", {
             method: "POST",
-            headers: authHeaders({
-              "Content-Type": "application/json"
-            }),
+            headers: authHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify({ deliveryIds })
           });
           const payload = await response.json();
@@ -944,16 +694,26 @@ export const renderDeliveryLogPage = (input: {
           const skipped = Number.isInteger(payload.data?.skipped) ? payload.data.skipped : deliveryIds.length - deleted;
           clearSelection();
           await loadDeliveries();
-          setPageState("已删除 " + deleted + " 条；" + skipped + " 条未删除（仅已结束日志可删除）。", deleted > 0 ? "success" : "info");
+          const summary = "已删除 " + deleted + " 条；" + skipped + " 条未删除（仅已结束日志可删除）。";
+          setPageState(summary, deleted > 0 ? "success" : "info");
+          showToast(summary, deleted > 0 ? "success" : "info");
         } catch (error) {
-          setPageState("批量删除失败：" + (error instanceof Error ? error.message : "网络请求失败"), "error");
+          const msg = error instanceof Error ? error.message : "网络请求失败";
+          setPageState("批量删除失败：" + msg, "error");
+          showToast("批量删除失败：" + msg, "error");
         } finally {
           isBulkActionLoading = false;
-          bulkDeleteBtn.textContent = originalText;
           applyBtn.disabled = false;
           refreshBtn.disabled = false;
           updateBulkActions();
         }
+      };
+
+      const deleteSelectedDeliveries = () => {
+        const deliveryIds = getSelectedDeliveryIds();
+        if (!deliveryIds.length) return;
+        confirmDeleteText.textContent = "确定删除已选的 " + deliveryIds.length + " 条投递记录吗？排队或重试中的消息不会受影响。";
+        confirmDeleteDialog.showModal();
       };
 
       const loadDetail = async (deliveryId, button) => {
@@ -961,6 +721,8 @@ export const renderDeliveryLogPage = (input: {
         detailTrigger = button;
         if (!detailDialog.open) detailDialog.showModal();
         detailState.textContent = "正在加载 " + deliveryId + " ...";
+        detailSummary.innerHTML = "";
+        detailJson.textContent = "{}";
         button.disabled = true;
         const originalText = button.textContent;
         button.textContent = "加载中...";
@@ -970,8 +732,16 @@ export const renderDeliveryLogPage = (input: {
           });
           const payload = await response.json();
           if (!response.ok) throw new Error(payload.message || "未知错误");
-          detailState.textContent = "当前查看：" + deliveryId;
-          detailJson.textContent = JSON.stringify(payload.data, null, 2);
+          const item = payload.data;
+          latestDetailJson = JSON.stringify(item, null, 2);
+          detailState.textContent = "Delivery ID: " + deliveryId;
+          detailSummary.innerHTML =
+            '<span class="badge ' + badgeClass(item.status) + '">' + escapeHtml(item.status) + '</span>'
+            + '<span class="tiny">Source: <code>' + escapeHtml(item.source) + '</code></span>'
+            + '<span class="tiny tabular">尝试: ' + escapeHtml(String(item.attempts)) + '</span>'
+            + '<span class="tiny tabular">响应: ' + escapeHtml(String(item.responseCode ?? "-")) + '</span>'
+            + (item.error ? '<div class="status-banner error" style="width:100%"><strong>错误信息</strong>' + escapeHtml(item.error) + '</div>' : '');
+          detailJson.textContent = latestDetailJson;
         } catch (error) {
           detailState.textContent = "详情加载失败：" + (error instanceof Error ? error.message : "网络请求失败");
           detailJson.textContent = "{}";
@@ -990,16 +760,13 @@ export const renderDeliveryLogPage = (input: {
         const url = buildApiUrl();
         updateApiUrlPreview(url);
         syncUrl();
+        syncStatusTabs();
         setPageState("正在刷新日志...", "info");
         isLoading = true;
         updatePaginationControls();
         updateBulkActions();
         applyBtn.disabled = true;
         refreshBtn.disabled = true;
-        const originalApplyText = applyBtn.textContent;
-        const originalRefreshText = refreshBtn.textContent;
-        applyBtn.textContent = "刷新中...";
-        refreshBtn.textContent = "刷新中...";
 
         try {
           const response = await fetch(url, { headers: authHeaders() });
@@ -1020,7 +787,7 @@ export const renderDeliveryLogPage = (input: {
             : Math.max(1, Math.ceil(total / Number.parseInt(limitInput.value || "20", 10)));
           renderRows(items);
           renderPagination(items, total, page, pageCount);
-          tableSubtitle.textContent = total === 0 ? "当前筛选条件下没有日志。" : "按创建时间倒序显示。";
+          tableSubtitle.textContent = total === 0 ? "当前筛选条件下没有日志。" : "按创建时间倒序展示，表头固定便于滚动核对。";
           updateApiUrlPreview();
           syncUrl();
           setPageState("日志已更新", "success");
@@ -1034,8 +801,6 @@ export const renderDeliveryLogPage = (input: {
           updatePaginationControls();
           applyBtn.disabled = isBulkActionLoading;
           refreshBtn.disabled = isBulkActionLoading;
-          applyBtn.textContent = originalApplyText;
-          refreshBtn.textContent = originalRefreshText;
           updateBulkActions();
         }
       };
@@ -1060,6 +825,42 @@ export const renderDeliveryLogPage = (input: {
       sourceInput.value = initialSource;
       limitInput.value = initialLimit;
       refreshSecondsInput.value = initialRefreshSeconds;
+      syncStatusTabs();
+
+      statusTabs.forEach((tab) => {
+        tab.addEventListener("click", () => {
+          statusInput.value = tab.getAttribute("data-status-tab") || "";
+          currentPage = 1;
+          clearSelection();
+          loadDeliveries();
+        });
+      });
+
+      statusInput.addEventListener("change", () => {
+        currentPage = 1;
+        clearSelection();
+        loadDeliveries();
+      });
+
+      limitInput.addEventListener("change", () => {
+        currentPage = 1;
+        clearSelection();
+        loadDeliveries();
+      });
+
+      refreshSecondsInput.addEventListener("change", () => {
+        updateAutoRefresh();
+        syncUrl();
+      });
+
+      sourceInput.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          currentPage = 1;
+          clearSelection();
+          loadDeliveries();
+        }
+      });
 
       applyBtn.addEventListener("click", () => {
         currentPage = 1;
@@ -1068,8 +869,37 @@ export const renderDeliveryLogPage = (input: {
         loadDeliveries();
       });
 
+      resetFiltersBtn.addEventListener("click", () => {
+        statusInput.value = "";
+        sourceInput.value = "";
+        limitInput.value = "20";
+        currentPage = 1;
+        clearSelection();
+        loadDeliveries();
+      });
+
       refreshBtn.addEventListener("click", () => {
         loadDeliveries();
+      });
+
+      compensateBtn.addEventListener("click", async () => {
+        compensateBtn.disabled = true;
+        try {
+          const response = await fetch("/admin/deliveries/compensate-queued?limit=20&olderThanMinutes=10", {
+            method: "POST",
+            headers: authHeaders()
+          });
+          const payload = await response.json();
+          if (!response.ok) throw new Error(payload.message || "补偿失败");
+          const items = Array.isArray(payload.data?.items) ? payload.data.items : [];
+          const replayed = items.filter((item) => item.replayed).length;
+          showToast(items.length === 0 ? "当前没有超过 10 分钟的滞留队列消息" : "已补偿重投 " + replayed + " 条滞留消息", "success");
+          await loadDeliveries();
+        } catch (error) {
+          showToast("补偿失败：" + (error instanceof Error ? error.message : "网络请求失败"), "error");
+        } finally {
+          compensateBtn.disabled = false;
+        }
       });
 
       prevPageBtn.addEventListener("click", () => {
@@ -1104,26 +934,41 @@ export const renderDeliveryLogPage = (input: {
       bulkReplayBtn.addEventListener("click", replaySelectedDeliveries);
       bulkDeleteBtn.addEventListener("click", deleteSelectedDeliveries);
 
-      detailCloseBtn.addEventListener("click", closeDetail);
-      detailDialog.addEventListener("click", (event) => {
-        if (event.target === detailDialog) closeDetail();
+      confirmDeleteCloseBtn.addEventListener("click", () => confirmDeleteDialog.close());
+      confirmDeleteCancelBtn.addEventListener("click", () => confirmDeleteDialog.close());
+      confirmDeleteOkBtn.addEventListener("click", async () => {
+        const deliveryIds = getSelectedDeliveryIds();
+        confirmDeleteDialog.close();
+        if (deliveryIds.length > 0) {
+          await executeDeleteSelectedDeliveries(deliveryIds);
+        }
       });
+
+      detailCloseBtn.addEventListener("click", closeDetail);
+      detailCopyBtn.addEventListener("click", () => copyTextWithToast(latestDetailJson, "已复制详情 JSON"));
       detailDialog.addEventListener("close", () => {
         if (detailTrigger?.isConnected && !detailTrigger.disabled) detailTrigger.focus();
       });
 
       copyUrlBtn.addEventListener("click", async () => {
-        try {
-          await navigator.clipboard.writeText(buildApiUrl(true).toString());
+        const ok = await copyTextWithToast(buildApiUrl(true).toString(), "含管理凭证的 API 地址已复制，请妥善保管");
+        if (ok) {
           setPageState("含管理凭证的 API 地址已复制，请妥善保管", "success");
-        } catch {
+        } else {
           setPageState("复制失败，请允许剪贴板权限后重试；页面不会显示完整 token。", "error");
         }
       });
 
       updateAutoRefresh();
       loadDeliveries();
-    </script>
-  </body>
-</html>`;
+  `;
+
+  return renderAdminDocument({
+    title: "投递日志中心",
+    activePage: "deliveries",
+    adminToken: input.adminToken,
+    pageStyles: LOG_PAGE_STYLES,
+    bodyHtml,
+    scriptCode
+  });
 };

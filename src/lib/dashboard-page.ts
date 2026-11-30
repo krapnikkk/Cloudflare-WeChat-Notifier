@@ -1,469 +1,282 @@
+import { ICONS, renderAdminDocument } from "./admin-ui";
 import { escapeHtml, serializeForScript } from "./html";
+
+const DASHBOARD_STYLES = `
+.grid-two {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.15fr);
+  gap: 18px;
+}
+
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.metric {
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  min-width: 0;
+}
+
+.metric-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.metric strong {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.metric-value {
+  font-size: 18px;
+  font-weight: 700;
+  word-break: break-word;
+  font-variant-numeric: tabular-nums;
+}
+
+.metric-sub {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.lifecycle {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.lifecycle-step {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.lifecycle-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  border: 1px solid var(--border-strong);
+  flex-shrink: 0;
+}
+
+.lifecycle-step[data-state="done"] {
+  background: var(--success-bg);
+  border-color: var(--success-border);
+  color: var(--success-ink);
+}
+
+.lifecycle-step[data-state="done"] .lifecycle-num {
+  background: var(--success-ink);
+  border-color: var(--success-ink);
+  color: var(--surface);
+}
+
+.lifecycle-step[data-state="active"] {
+  background: var(--warning-bg);
+  border-color: var(--warning-border);
+  color: var(--warning-ink);
+}
+
+.lifecycle-step[data-state="active"] .lifecycle-num {
+  border-color: currentColor;
+}
+
+.form-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.textarea-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.refresh-select {
+  width: auto !important;
+  min-height: 38px !important;
+  padding: 6px 10px !important;
+  font-size: 13px !important;
+}
+
+.recent-table {
+  min-width: 720px;
+}
+
+.detail-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+@container (width < 680px) {
+  .recent-table,
+  .recent-table tbody,
+  .recent-table tr,
+  .recent-table td {
+    display: block;
+    min-width: 0;
+    width: 100%;
+  }
+  .recent-table thead {
+    display: none;
+  }
+  .recent-table tbody {
+    display: grid;
+    gap: 10px;
+    padding: 10px;
+  }
+  .recent-table tbody tr {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 10px 12px;
+    background: var(--surface);
+  }
+  .recent-table tbody td {
+    display: grid;
+    grid-template-columns: 76px minmax(0, 1fr);
+    gap: 8px;
+    padding: 5px 0;
+    border: 0;
+  }
+  .recent-table tbody td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 12px;
+  }
+  .recent-table tbody td[colspan] {
+    display: block;
+  }
+  .recent-table tbody td[colspan]::before {
+    content: none;
+  }
+}
+
+@media (max-width: 1040px) {
+  .grid-two {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 680px) {
+  .metrics,
+  .lifecycle {
+    grid-template-columns: 1fr;
+  }
+}
+`;
 
 export const renderDashboardPage = (input: {
   adminToken: string;
   refreshSeconds: number;
   logsLimit: number;
 }): string => {
-  const escapedToken = escapeHtml(input.adminToken);
+  const encodedToken = escapeHtml(encodeURIComponent(input.adminToken));
+  const qrcodeHref = `/admin/bot/login/qrcode/page?token=${encodedToken}`;
+  const deliveriesHref = `/admin/deliveries/page?token=${encodedToken}`;
 
-  return `<!doctype html>
-<html lang="zh-CN">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>iLink 管理总览</title>
-    <style>
-      :root {
-        color-scheme: light;
-        --bg: #f4f7fb;
-        --card: rgba(255, 255, 255, 0.92);
-        --line: #d6dfeb;
-        --text: #16202f;
-        --muted: #556273;
-        --accent: #0f766e;
-        --accent-soft: #dff5f2;
-        --danger-soft: #fee2e2;
-        --danger: #991b1b;
-        --success-soft: #dcfce7;
-        --success: #166534;
-        --shadow: 0 24px 80px rgba(24, 39, 75, 0.12);
-      }
-      * { box-sizing: border-box; }
-      html {
-        overflow-x: hidden;
-      }
-      body {
-        margin: 0;
-        font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-        color: var(--text);
-        background:
-          radial-gradient(circle at top left, #eafaf6 0%, transparent 32%),
-          radial-gradient(circle at top right, #ecf1ff 0%, transparent 30%),
-          var(--bg);
-        overflow-x: hidden;
-      }
-      .shell {
-        min-height: 100vh;
-        padding: clamp(12px, 2vw, 24px);
-      }
-      .stack {
-        width: min(1320px, 100%);
-        margin: 0 auto;
-        display: grid;
-        gap: 20px;
-      }
-      .card {
-        background: var(--card);
-        border: 1px solid rgba(214, 223, 235, 0.88);
-        backdrop-filter: blur(10px);
-        border-radius: 24px;
-        box-shadow: var(--shadow);
-      }
-      .hero {
-        padding: clamp(20px, 3vw, 28px);
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
-        gap: 18px;
-        flex-wrap: wrap;
-      }
-      .hero > div:first-child,
-      .section-head > div:first-child {
-        flex: 1 1 420px;
-        min-width: 0;
-      }
-      h1 {
-        margin: 0 0 8px;
-        font-size: clamp(28px, 4vw, 34px);
-        line-height: 1.15;
-      }
-      h2 {
-        margin: 0;
-        font-size: 24px;
-        line-height: 1.25;
-      }
-      p {
-        margin: 0;
-        color: var(--muted);
-        line-height: 1.7;
-        overflow-wrap: anywhere;
-      }
-      .pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        margin-top: 16px;
-        padding: 10px 14px;
-        border-radius: 999px;
-        background: var(--accent-soft);
-        color: var(--accent);
-        font-weight: 700;
-      }
-      .hero-actions,
-      .section-actions {
-        display: flex;
-        gap: 12px;
-        flex-wrap: wrap;
-        align-items: center;
-        min-width: 0;
-      }
-      .hero-actions > *,
-      .section-actions > * {
-        flex: 0 0 auto;
-      }
-      button,
-      a.button {
-        appearance: none;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        border: 0;
-        border-radius: 999px;
-        padding: 12px 18px;
-        min-height: 46px;
-        background: var(--text);
-        color: #fff;
-        text-decoration: none;
-        cursor: pointer;
-        font-weight: 700;
-        font-size: 14px;
-        line-height: 1.2;
-        text-align: center;
-        white-space: nowrap;
-        max-width: 100%;
-        touch-action: manipulation;
-        transition: transform 160ms ease, box-shadow 160ms ease, background 160ms ease, border-color 160ms ease;
-      }
-      button.secondary,
-      a.secondary {
-        background: transparent;
-        color: var(--text);
-        border: 1px solid var(--line);
-      }
-      button:not(:disabled):hover,
-      a.button:hover {
-        box-shadow: 0 10px 22px rgba(22, 32, 47, 0.14);
-        transform: translateY(-1px);
-      }
-      button.secondary:not(:disabled):hover,
-      a.secondary:hover {
-        background: #ffffff;
-        border-color: #aebdcd;
-      }
-      .grid {
-        display: grid;
-        grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.15fr);
-        gap: 20px;
-      }
-      .section {
-        padding: clamp(18px, 2.4vw, 24px);
-        display: grid;
-        gap: 18px;
-        min-width: 0;
-      }
-      .section-head {
-        display: flex;
-        justify-content: space-between;
-        gap: 12px;
-        align-items: flex-start;
-        flex-wrap: wrap;
-      }
-      .metrics {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 14px;
-      }
-      .metric {
-        padding: 16px 18px;
-        border-radius: 18px;
-        background: #f8fafc;
-        border: 1px solid var(--line);
-        min-width: 0;
-      }
-      .metric strong {
-        display: block;
-        margin-bottom: 8px;
-        font-size: 13px;
-        color: var(--muted);
-      }
-      .metric span {
-        font-size: 20px;
-        font-weight: 800;
-        word-break: break-word;
-      }
-      .status-banner {
-        padding: 16px 18px;
-        border-radius: 18px;
-        border: 1px solid var(--line);
-        background: #f8fafc;
-        overflow-wrap: anywhere;
-      }
-      .status-banner strong {
-        display: block;
-        margin-bottom: 8px;
-      }
-      .status-banner.success {
-        background: var(--success-soft);
-        color: var(--success);
-        border-color: #bbf7d0;
-      }
-      .status-banner.warning {
-        background: #fef3c7;
-        color: #92400e;
-        border-color: #fde68a;
-      }
-      .status-banner.error {
-        background: var(--danger-soft);
-        color: var(--danger);
-        border-color: #fecaca;
-      }
-      .quick-links {
-        display: grid;
-        gap: 12px;
-      }
-      .quick-link {
-        display: flex;
-        justify-content: space-between;
-        gap: 12px;
-        align-items: center;
-        padding: 15px 16px;
-        border-radius: 18px;
-        background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
-        border: 1px solid var(--line);
-        text-decoration: none;
-        color: inherit;
-        min-width: 0;
-        transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
-      }
-      .quick-link > div {
-        min-width: 0;
-      }
-      .quick-link small {
-        color: var(--muted);
-        display: block;
-        margin-top: 4px;
-        overflow-wrap: anywhere;
-      }
-      .quick-link span {
-        flex: 0 0 auto;
-        font-weight: 800;
-      }
-      .quick-link:hover {
-        border-color: #aebdcd;
-        box-shadow: 0 10px 26px rgba(24, 39, 75, 0.08);
-        transform: translateY(-1px);
-      }
-      .form-grid {
-        display: grid;
-        gap: 14px;
-      }
-      label {
-        display: grid;
-        gap: 8px;
-        font-size: 13px;
-        color: var(--muted);
-        font-weight: 700;
-      }
-      input,
-      textarea,
-      select {
-        width: 100%;
-        border: 1px solid var(--line);
-        border-radius: 16px;
-        padding: 12px 14px;
-        background: #fff;
-        color: var(--text);
-        font: inherit;
-        min-width: 0;
-      }
-      textarea {
-        min-height: 140px;
-        resize: vertical;
-      }
-      .form-note {
-        font-size: 13px;
-        color: var(--muted);
-      }
-      .message-box {
-        padding: 14px 16px;
-        border-radius: 16px;
-        background: #f8fafc;
-        border: 1px solid var(--line);
-        color: var(--muted);
-        overflow-wrap: anywhere;
-      }
-      .message-box.success {
-        background: var(--success-soft);
-        color: var(--success);
-        border-color: #bbf7d0;
-      }
-      .message-box.error {
-        background: var(--danger-soft);
-        color: var(--danger);
-        border-color: #fecaca;
-      }
-      .table-wrap {
-        width: 100%;
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
-      }
-      table {
-        width: 100%;
-        min-width: 760px;
-        border-collapse: collapse;
-      }
-      th,
-      td {
-        padding: 13px 10px;
-        text-align: left;
-        border-bottom: 1px solid #edf1f7;
-        vertical-align: top;
-        font-size: 14px;
-      }
-      th {
-        color: var(--muted);
-        font-weight: 700;
-        white-space: nowrap;
-      }
-      td {
-        overflow-wrap: anywhere;
-      }
-      tbody tr {
-        transition: background 160ms ease;
-      }
-      tbody tr:hover {
-        background: #f8fafc;
-      }
-      .badge {
-        display: inline-flex;
-        padding: 6px 10px;
-        border-radius: 999px;
-        font-size: 12px;
-        font-weight: 800;
-      }
-      .badge.queued { background: #e0f2fe; color: #075985; }
-      .badge.retrying { background: #fef3c7; color: #92400e; }
-      .badge.delivered { background: #dcfce7; color: #166534; }
-      .badge.failed { background: #fee2e2; color: #991b1b; }
-      .tiny {
-        font-size: 13px;
-        color: var(--muted);
-      }
-      .mono {
-        font-family: Consolas, "SFMono-Regular", monospace;
-      }
-      code {
-        font-family: Consolas, "SFMono-Regular", monospace;
-        background: #f4f7fb;
-        border-radius: 8px;
-        padding: 2px 6px;
-      }
-      button:disabled {
-        cursor: not-allowed;
-        opacity: 0.58;
-      }
-      button:focus-visible,
-      a.button:focus-visible,
-      .quick-link:focus-visible,
-      input:focus-visible,
-      textarea:focus-visible,
-      select:focus-visible {
-        outline: 3px solid rgba(15, 118, 110, 0.28);
-        outline-offset: 2px;
-      }
-      @media (max-width: 1100px) {
-        .grid {
-          grid-template-columns: 1fr;
-        }
-      }
-      @media (max-width: 720px) {
-        .stack {
-          gap: 14px;
-        }
-        .card {
-          border-radius: 20px;
-        }
-        .hero {
-          gap: 16px;
-        }
-        .metrics {
-          grid-template-columns: 1fr;
-        }
-        .hero-actions,
-        .section-actions {
-          width: 100%;
-        }
-        .hero-actions > *,
-        .section-actions > * {
-          flex: 1 1 100%;
-        }
-        .quick-link {
-          align-items: flex-start;
-        }
-        .quick-link span {
-          padding-top: 2px;
-        }
-      }
-      @media (prefers-reduced-motion: reduce) {
-        *,
-        *::before,
-        *::after {
-          transition: none !important;
-        }
-        button:not(:disabled):hover,
-        a.button:hover,
-        .quick-link:hover {
-          transform: none;
-        }
-      }
-    </style>
-  </head>
-  <body>
-    <main class="shell">
+  const bodyHtml = `
       <div class="stack">
-        <section class="card hero">
-          <div>
+        <section class="card page-head">
+          <div class="page-head-copy">
             <h1>iLink 管理总览</h1>
-            <p>把 bot 登录、激活、测试发信和最近日志集中在一个页面里，适合部署后做日常巡检和快速操作。</p>
-            <div class="pill" id="hero-pill" aria-live="polite">正在加载 bot 状态...</div>
+            <p>集中巡检 Bot 登录与激活态、发送测试消息、补偿滞留队列并实时查看最近投递结果。</p>
+            <div class="pill" id="hero-pill" data-tone="info" aria-live="polite">
+              <span class="status-dot"></span>
+              <span id="hero-pill-text">正在加载 bot 状态...</span>
+            </div>
           </div>
           <div class="hero-actions">
-            <button id="refresh-all-btn">刷新总览</button>
-            <a class="button secondary" href="/admin/bot/login/qrcode/page?token=${escapedToken}">打开二维码页</a>
-            <a class="button secondary" href="/admin/deliveries/page?token=${escapedToken}">打开日志中心</a>
+            <select id="refresh-select" class="refresh-select" aria-label="自动刷新间隔">
+              <option value="0">自动刷新：关闭</option>
+              <option value="3">每 3 秒刷新</option>
+              <option value="5">每 5 秒刷新</option>
+              <option value="10">每 10 秒刷新</option>
+              <option value="30">每 30 秒刷新</option>
+            </select>
+            <button type="button" class="secondary" id="refresh-all-btn">${ICONS.refresh}<span>刷新总览</span></button>
+            <a class="button secondary" href="${qrcodeHref}">${ICONS.qrcode}<span>扫码登录</span></a>
+            <a class="button" href="${deliveriesHref}">${ICONS.logs}<span>日志中心</span></a>
           </div>
         </section>
 
-        <section class="grid">
+        <section class="grid-two">
           <section class="card section">
             <div class="section-head">
               <div>
-                <h2>Bot 状态</h2>
-                <p>自动轮询当前 bot 登录态，并提供激活与扫码入口。</p>
+                <h2>Bot 运行态</h2>
+                <p>实时跟踪登录会话与上下文激活进度，支持一键激活和队列自愈。</p>
               </div>
               <div class="section-actions">
-                <button class="secondary" id="refresh-status-btn">刷新状态</button>
-                <button id="activate-btn">尝试激活</button>
+                <button type="button" class="secondary sm" id="refresh-status-btn">${ICONS.refresh}<span>刷新</span></button>
+                <button type="button" class="secondary sm" id="compensate-btn">${ICONS.bolt}<span>补偿滞留</span></button>
+                <button type="button" class="sm" id="activate-btn">${ICONS.check}<span>尝试激活</span></button>
+              </div>
+            </div>
+
+            <div class="lifecycle" aria-label="Bot 就绪步骤">
+              <div class="lifecycle-step" id="step-login" data-state="pending">
+                <span class="lifecycle-num">1</span>
+                <span>微信扫码登录</span>
+              </div>
+              <div class="lifecycle-step" id="step-activate" data-state="pending">
+                <span class="lifecycle-num">2</span>
+                <span>激活上下文</span>
+              </div>
+              <div class="lifecycle-step" id="step-ready" data-state="pending">
+                <span class="lifecycle-num">3</span>
+                <span>正常发信</span>
               </div>
             </div>
 
             <div class="metrics">
               <div class="metric">
-                <strong>当前状态</strong>
-                <span id="bot-status-value">-</span>
+                <div class="metric-head"><strong>当前状态</strong></div>
+                <div class="metric-value mono" id="bot-status-value">-</div>
               </div>
               <div class="metric">
-                <strong>Bot ID</strong>
-                <span id="bot-id-value">-</span>
+                <div class="metric-head">
+                  <strong>Bot ID</strong>
+                  <button type="button" class="ghost sm" id="copy-bot-id-btn" disabled title="复制 Bot ID">${ICONS.copy}</button>
+                </div>
+                <div class="metric-value mono" id="bot-id-value">-</div>
               </div>
               <div class="metric">
-                <strong>最后更新时间</strong>
-                <span id="bot-updated-value">-</span>
+                <div class="metric-head"><strong>最后更新时间</strong></div>
+                <div class="metric-value" id="bot-updated-value">-</div>
+                <div class="metric-sub" id="bot-updated-rel"></div>
               </div>
               <div class="metric">
-                <strong>自动刷新</strong>
-                <span>${input.refreshSeconds} 秒</span>
+                <div class="metric-head"><strong>自动刷新</strong></div>
+                <div class="metric-value tabular" id="refresh-metric-value">${input.refreshSeconds} 秒</div>
+                <div class="metric-sub">最近展示 ${input.logsLimit} 条日志</div>
               </div>
             </div>
 
@@ -471,47 +284,34 @@ export const renderDashboardPage = (input: {
               <strong>状态提示</strong>
               <div id="bot-banner-text">正在读取 bot 状态...</div>
             </div>
-
-            <div class="quick-links">
-              <a class="quick-link" href="/admin/bot/login/qrcode/page?token=${escapedToken}">
-                <div>
-                  <strong>扫码登录 / 换绑 bot</strong>
-                  <small>打开二维码页，创建新会话并在浏览器里完成扫码与激活。</small>
-                </div>
-                <span>打开</span>
-              </a>
-              <a class="quick-link" href="/admin/deliveries/page?token=${escapedToken}">
-                <div>
-                  <strong>查看完整投递日志</strong>
-                  <small>进入日志中心筛选状态、查看详情与自动刷新。</small>
-                </div>
-                <span>打开</span>
-              </a>
-            </div>
           </section>
 
           <section class="card section">
             <div class="section-head">
               <div>
                 <h2>手动发送测试</h2>
-                <p>通过现有 <code>/api/send</code> 发送一条测试通知，仍然走队列链路。</p>
+                <p>通过 <code>POST /api/send</code> 提交一条测试通知，完整验证队列与 iLink 发信链路。</p>
               </div>
             </div>
 
             <div class="form-grid">
               <label>
                 文本内容
-                <textarea id="send-text" placeholder="输入一条测试消息，例如：Cloudflare deploy succeeded."></textarea>
+                <textarea id="send-text" maxlength="10000" placeholder="输入测试消息，例如：Cloudflare deploy succeeded."></textarea>
               </label>
+              <div class="textarea-meta">
+                <span>快捷键：<kbd>Ctrl</kbd> + <kbd>Enter</kbd> 发送</span>
+                <span class="tabular" id="char-count">0 / 10000</span>
+              </div>
               <label>
-                幂等键（可选）
-                <input id="send-dedupe" placeholder="例如 deploy-20260326-1" />
+                幂等键 dedupeKey（可选）
+                <input id="send-dedupe" maxlength="128" placeholder="例如 deploy-20261130-1，同键不会重复投递" />
               </label>
               <div class="section-actions">
-                <button id="send-btn">发送测试消息</button>
+                <button type="button" id="send-btn">${ICONS.send}<span>发送测试消息</span></button>
+                <button type="button" class="secondary" id="clear-form-btn">清空</button>
               </div>
-              <div class="form-note">如果 bot 处于 <code>logged_in</code> / <code>needs_activation</code>，请先点击左侧“尝试激活”。</div>
-              <div class="message-box" id="send-message" aria-live="polite">等待发送操作。</div>
+              <div class="message-box" id="send-message" aria-live="polite">等待发送操作。如果 bot 处于 <code>logged_in</code> / <code>needs_activation</code>，请先点击左侧「尝试激活」。</div>
             </div>
           </section>
         </section>
@@ -519,16 +319,17 @@ export const renderDashboardPage = (input: {
         <section class="card section">
           <div class="section-head">
             <div>
-              <h2>最近日志</h2>
-              <p>总览页默认展示最近 ${input.logsLimit} 条日志，便于快速确认发送链路是否正常。</p>
+              <h2 id="recent-logs-heading">最近投递日志</h2>
+              <p>默认展示最近 ${input.logsLimit} 条记录，点击任意行「查看」可排查详情。</p>
             </div>
             <div class="section-actions">
-              <button class="secondary" id="refresh-logs-btn">刷新日志</button>
+              <button type="button" class="secondary sm" id="refresh-logs-btn">${ICONS.refresh}<span>刷新日志</span></button>
+              <a class="button secondary sm" href="${deliveriesHref}">查看全部日志</a>
             </div>
           </div>
 
-          <div class="table-wrap">
-            <table>
+          <div class="table-wrap" tabindex="0" role="region" aria-labelledby="recent-logs-heading">
+            <table class="recent-table">
               <thead>
                 <tr>
                   <th>时间</th>
@@ -537,53 +338,84 @@ export const renderDashboardPage = (input: {
                   <th>消息预览</th>
                   <th>尝试</th>
                   <th>响应</th>
+                  <th>操作</th>
                 </tr>
               </thead>
               <tbody id="recent-log-body" aria-live="polite">
-                <tr><td colspan="6" class="tiny">正在加载日志...</td></tr>
+                <tr><td colspan="7" class="tiny">正在加载日志...</td></tr>
               </tbody>
             </table>
           </div>
         </section>
-      </div>
-    </main>
 
-    <script>
-      const adminToken = ${serializeForScript(input.adminToken)};
-      const refreshSeconds = ${serializeForScript(input.refreshSeconds)};
+        <dialog class="detail-dialog" id="detail-dialog" closedby="any" aria-labelledby="detail-dialog-title">
+          <div class="dialog-head">
+            <div>
+              <h2 id="detail-dialog-title">投递详情</h2>
+              <p class="tiny" id="detail-state">加载中...</p>
+            </div>
+            <div class="actions">
+              <button type="button" class="secondary sm" id="detail-copy-btn">${ICONS.copy}<span>复制 JSON</span></button>
+              <button type="button" class="secondary sm" id="detail-close-btn">${ICONS.close}<span>关闭</span></button>
+            </div>
+          </div>
+          <div class="dialog-body">
+            <div class="detail-summary" id="detail-summary"></div>
+            <pre class="json-view" id="detail-json">{}</pre>
+          </div>
+        </dialog>
+      </div>`;
+
+  const scriptCode = `
+      let refreshSeconds = ${serializeForScript(input.refreshSeconds)};
       const logsLimit = ${serializeForScript(input.logsLimit)};
-      const authHeaders = () => ({ Authorization: "Bearer " + adminToken });
-      const formatTimestamp = (value) => {
-        if (!value) return "-";
-        const parsed = new Date(value);
-        return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString("zh-CN", { hour12: false });
-      };
+      let refreshTimer = null;
+      let latestBotId = "";
+      let latestDetailJson = "{}";
 
       const heroPill = document.getElementById("hero-pill");
+      const heroPillText = document.getElementById("hero-pill-text");
       const botStatusValue = document.getElementById("bot-status-value");
       const botIdValue = document.getElementById("bot-id-value");
+      const copyBotIdBtn = document.getElementById("copy-bot-id-btn");
       const botUpdatedValue = document.getElementById("bot-updated-value");
+      const botUpdatedRel = document.getElementById("bot-updated-rel");
+      const refreshSelect = document.getElementById("refresh-select");
+      const refreshMetricValue = document.getElementById("refresh-metric-value");
       const botBanner = document.getElementById("bot-banner");
       const botBannerText = document.getElementById("bot-banner-text");
+      const stepLogin = document.getElementById("step-login");
+      const stepActivate = document.getElementById("step-activate");
+      const stepReady = document.getElementById("step-ready");
       const sendText = document.getElementById("send-text");
+      const charCount = document.getElementById("char-count");
       const sendDedupe = document.getElementById("send-dedupe");
       const sendMessage = document.getElementById("send-message");
       const recentLogBody = document.getElementById("recent-log-body");
       const activateBtn = document.getElementById("activate-btn");
+      const compensateBtn = document.getElementById("compensate-btn");
       const sendBtn = document.getElementById("send-btn");
+      const clearFormBtn = document.getElementById("clear-form-btn");
+      const detailDialog = document.getElementById("detail-dialog");
+      const detailState = document.getElementById("detail-state");
+      const detailSummary = document.getElementById("detail-summary");
+      const detailJson = document.getElementById("detail-json");
+      const detailCopyBtn = document.getElementById("detail-copy-btn");
+      const detailCloseBtn = document.getElementById("detail-close-btn");
 
-      const escapeHtml = (value) =>
-        value
-          .replaceAll("&", "&amp;")
-          .replaceAll("<", "&lt;")
-          .replaceAll(">", "&gt;")
-          .replaceAll('"', "&quot;")
-          .replaceAll("'", "&#39;");
+      setupDialogLightDismiss(detailDialog);
+
+      if (!Array.from(refreshSelect.options).some((opt) => Number(opt.value) === refreshSeconds)) {
+        const customOpt = document.createElement("option");
+        customOpt.value = String(refreshSeconds);
+        customOpt.textContent = "每 " + refreshSeconds + " 秒刷新";
+        refreshSelect.appendChild(customOpt);
+      }
+      refreshSelect.value = String(refreshSeconds);
 
       const setHeroPill = (text, tone) => {
-        heroPill.textContent = text;
-        heroPill.style.background = tone === "error" ? "#fee2e2" : tone === "success" ? "#dcfce7" : "#dff5f2";
-        heroPill.style.color = tone === "error" ? "#991b1b" : tone === "success" ? "#166534" : "#0f766e";
+        heroPill.setAttribute("data-tone", tone || "info");
+        heroPillText.textContent = text;
       };
 
       const setBanner = (title, text, tone) => {
@@ -592,66 +424,107 @@ export const renderDashboardPage = (input: {
         botBannerText.textContent = text;
       };
 
+      const updateLifecycle = (status) => {
+        if (status === "ready") {
+          stepLogin.dataset.state = "done";
+          stepActivate.dataset.state = "done";
+          stepReady.dataset.state = "done";
+          return;
+        }
+        if (status === "logged_in" || status === "needs_activation") {
+          stepLogin.dataset.state = "done";
+          stepActivate.dataset.state = "active";
+          stepReady.dataset.state = "pending";
+          return;
+        }
+        stepLogin.dataset.state = "active";
+        stepActivate.dataset.state = "pending";
+        stepReady.dataset.state = "pending";
+      };
+
       const statusHint = (status, lastError) => {
         if (status === "ready") {
           return {
             tone: "success",
             title: "Bot 已就绪",
-            text: "当前 bot 已激活，可以直接测试发信。"
+            text: "当前 bot 已激活，可以直接测试发信或接入外部 Webhook。"
           };
         }
         if (status === "not_logged_in") {
           return {
             tone: "warning",
             title: "尚未登录",
-            text: "当前还没有已登录 bot，请先打开二维码页完成登录。"
+            text: "当前还没有已登录 bot，请先进入「扫码登录」完成微信授权。"
           };
         }
         if (status === "logged_in" || status === "needs_activation") {
           return {
             tone: "warning",
-            title: "等待激活",
-            text: lastError || "已登录，但还没有上下文。请先给“微信ClawBot”发一条消息，再尝试激活。"
+            title: "等待激活上下文",
+            text: lastError || "已登录，但还没有 context_token。请先给“微信ClawBot”发一条消息，再点击「尝试激活」。"
           };
         }
         if (status === "needs_login") {
           return {
             tone: "error",
             title: "需要重新登录",
-            text: lastError || "登录态可能失效，请重新扫码登录。"
+            text: lastError || "登录态可能已失效，请重新扫码登录。"
           };
         }
         return {
           tone: "error",
           title: "状态异常",
-          text: lastError || "请检查上游响应和最近日志。"
+          text: lastError || "请检查上游响应与最近投递日志。"
         };
       };
 
-      const badgeClass = (status) => {
-        if (status === "queued" || status === "retrying" || status === "delivered" || status === "failed") {
-          return status;
-        }
-        return "queued";
-      };
-
       const loadBotStatus = async () => {
-        setHeroPill("正在刷新 bot 状态...", "info");
         try {
           const response = await fetch("/admin/bot/status", { headers: authHeaders() });
           const payload = await response.json();
           if (!response.ok) throw new Error(payload.message || "无法读取状态");
           const data = payload.data;
           botStatusValue.textContent = data.status || "-";
-          botIdValue.textContent = data.botId || "-";
+          latestBotId = data.botId || "";
+          botIdValue.textContent = latestBotId || "-";
+          copyBotIdBtn.disabled = !latestBotId;
           botUpdatedValue.textContent = formatTimestamp(data.updatedAt);
           botUpdatedValue.title = data.updatedAt || "";
+          botUpdatedRel.textContent = formatRelativeTime(data.updatedAt);
+          updateLifecycle(data.status);
           const hint = statusHint(data.status, data.lastError);
-          setHeroPill("当前状态：" + data.status, hint.tone === "warning" ? "info" : hint.tone);
+          setHeroPill("当前状态：" + data.status, hint.tone);
           setBanner(hint.title, hint.text, hint.tone);
         } catch (error) {
           setHeroPill("bot 状态读取失败", "error");
           setBanner("读取失败", error instanceof Error ? error.message : "网络请求失败", "error");
+        }
+      };
+
+      const openDetail = async (deliveryId) => {
+        if (!deliveryId) return;
+        detailState.textContent = "正在加载 " + deliveryId + " ...";
+        detailSummary.innerHTML = "";
+        detailJson.textContent = "{}";
+        if (!detailDialog.open) detailDialog.showModal();
+        try {
+          const response = await fetch("/admin/deliveries/" + encodeURIComponent(deliveryId), {
+            headers: authHeaders()
+          });
+          const payload = await response.json();
+          if (!response.ok) throw new Error(payload.message || "加载详情失败");
+          const item = payload.data;
+          latestDetailJson = JSON.stringify(item, null, 2);
+          detailState.textContent = "Delivery ID: " + deliveryId;
+          detailSummary.innerHTML =
+            '<span class="badge ' + badgeClass(item.status) + '">' + escapeHtml(item.status) + '</span>'
+            + '<span class="tiny">Source: <code>' + escapeHtml(item.source) + '</code></span>'
+            + '<span class="tiny tabular">尝试: ' + escapeHtml(String(item.attempts)) + '</span>'
+            + '<span class="tiny tabular">响应: ' + escapeHtml(String(item.responseCode ?? "-")) + '</span>'
+            + (item.error ? '<div class="status-banner error" style="width:100%"><strong>错误信息</strong>' + escapeHtml(item.error) + '</div>' : '');
+          detailJson.textContent = latestDetailJson;
+        } catch (error) {
+          detailState.textContent = "详情加载失败：" + (error instanceof Error ? error.message : "网络请求失败");
         }
       };
 
@@ -665,31 +538,59 @@ export const renderDashboardPage = (input: {
           if (!response.ok) throw new Error(payload.message || "未知错误");
           const items = payload.data.items || [];
           if (!items.length) {
-            recentLogBody.innerHTML = '<tr><td colspan="6" class="tiny">暂无日志。</td></tr>';
+            recentLogBody.innerHTML = '<tr><td colspan="7" class="tiny">暂无投递日志。</td></tr>';
             return;
           }
           recentLogBody.innerHTML = items
             .map((item) => {
-              const preview = item.text.length > 90 ? item.text.slice(0, 90) + "..." : item.text;
+              const preview = item.text.length > 84 ? item.text.slice(0, 84) + "..." : item.text;
+              const rel = formatRelativeTime(item.createdAt);
               return '<tr>'
-                + '<td><div title="' + escapeHtml(item.createdAt) + '">' + escapeHtml(formatTimestamp(item.createdAt)) + '</div><div class="tiny"><code>' + escapeHtml(item.deliveryId) + '</code></div></td>'
-                + '<td><span class="badge ' + badgeClass(item.status) + '">' + escapeHtml(item.status) + '</span></td>'
-                + '<td>' + escapeHtml(item.source) + '</td>'
-                + '<td>' + escapeHtml(preview) + '</td>'
-                + '<td>' + escapeHtml(String(item.attempts)) + '</td>'
-                + '<td>' + escapeHtml(String(item.responseCode ?? "-")) + '</td>'
+                + '<td data-label="时间"><div class="tabular" title="' + escapeHtml(item.createdAt) + '">' + escapeHtml(formatTimestamp(item.createdAt)) + '</div><div class="tiny">' + (rel ? escapeHtml(rel) + ' · ' : '') + '<code>' + escapeHtml(item.deliveryId.slice(0, 8)) + '</code></div></td>'
+                + '<td data-label="状态"><span class="badge ' + badgeClass(item.status) + '">' + escapeHtml(item.status) + '</span></td>'
+                + '<td data-label="Source"><code>' + escapeHtml(item.source) + '</code></td>'
+                + '<td data-label="消息预览">' + escapeHtml(preview) + '</td>'
+                + '<td data-label="尝试" class="tabular">' + escapeHtml(String(item.attempts)) + '</td>'
+                + '<td data-label="响应" class="tabular">' + escapeHtml(String(item.responseCode ?? "-")) + '</td>'
+                + '<td data-label="操作"><div class="actions"><button type="button" class="secondary sm" data-view-id="' + escapeHtml(item.deliveryId) + '">查看</button>'
+                + (item.status === "failed" ? '<button type="button" class="sm" data-quick-replay-id="' + escapeHtml(item.deliveryId) + '">重发</button>' : '')
+                + '</div></td>'
                 + '</tr>';
             })
             .join("");
+
+          recentLogBody.querySelectorAll("button[data-view-id]").forEach((btn) => {
+            btn.addEventListener("click", () => openDetail(btn.getAttribute("data-view-id")));
+          });
+          recentLogBody.querySelectorAll("button[data-quick-replay-id]").forEach((btn) => {
+            btn.addEventListener("click", async () => {
+              const id = btn.getAttribute("data-quick-replay-id");
+              if (!id) return;
+              btn.disabled = true;
+              try {
+                const res = await fetch("/admin/deliveries/" + encodeURIComponent(id) + "/replay", {
+                  method: "POST",
+                  headers: authHeaders()
+                });
+                const body = await res.json();
+                if (!res.ok) throw new Error(body.message || "重发失败");
+                showToast("已重新入队：" + id.slice(0, 8), "success");
+                await loadRecentLogs();
+              } catch (err) {
+                showToast("重发失败：" + (err instanceof Error ? err.message : "网络异常"), "error");
+              } finally {
+                btn.disabled = false;
+              }
+            });
+          });
         } catch (error) {
-          recentLogBody.innerHTML = '<tr><td colspan="6" class="tiny">日志读取失败：'
+          recentLogBody.innerHTML = '<tr><td colspan="7" class="tiny">日志读取失败：'
             + escapeHtml(error instanceof Error ? error.message : "网络请求失败") + '</td></tr>';
         }
       };
 
       const activateBot = async () => {
         activateBtn.disabled = true;
-        activateBtn.textContent = "正在激活...";
         setHeroPill("正在激活 bot...", "info");
         try {
           const response = await fetch("/admin/bot/activate", {
@@ -698,15 +599,37 @@ export const renderDashboardPage = (input: {
           });
           const payload = await response.json();
           if (!response.ok) throw new Error(payload.message || "未知错误");
-          setBanner("激活结果", payload.data.message, payload.data.status === "ready" ? "success" : "warning");
+          const ok = payload.data.status === "ready";
+          setBanner("激活结果", payload.data.message, ok ? "success" : "warning");
+          showToast(ok ? "Bot 已激活就绪" : payload.data.message, ok ? "success" : "info");
           await loadBotStatus();
         } catch (error) {
           const message = error instanceof Error ? error.message : "网络请求失败";
           setHeroPill("激活失败", "error");
           setBanner("激活失败", message, "error");
+          showToast("激活失败：" + message, "error");
         } finally {
           activateBtn.disabled = false;
-          activateBtn.textContent = "尝试激活";
+        }
+      };
+
+      const compensateQueued = async () => {
+        compensateBtn.disabled = true;
+        try {
+          const response = await fetch("/admin/deliveries/compensate-queued?limit=20&olderThanMinutes=10", {
+            method: "POST",
+            headers: authHeaders()
+          });
+          const payload = await response.json();
+          if (!response.ok) throw new Error(payload.message || "补偿失败");
+          const items = Array.isArray(payload.data?.items) ? payload.data.items : [];
+          const replayed = items.filter((item) => item.replayed).length;
+          showToast(items.length === 0 ? "当前没有超过 10 分钟的滞留队列消息" : "已补偿重投 " + replayed + " 条滞留消息", "success");
+          await loadRecentLogs();
+        } catch (error) {
+          showToast("补偿失败：" + (error instanceof Error ? error.message : "网络请求失败"), "error");
+        } finally {
+          compensateBtn.disabled = false;
         }
       };
 
@@ -715,21 +638,18 @@ export const renderDashboardPage = (input: {
         if (!text) {
           sendMessage.className = "message-box error";
           sendMessage.textContent = "请先输入要发送的文本内容。";
+          sendText.focus();
           return;
         }
 
         sendBtn.disabled = true;
-        sendBtn.textContent = "提交中...";
         sendMessage.className = "message-box";
         sendMessage.textContent = "正在提交发送请求...";
 
         try {
           const response = await fetch("/api/send", {
             method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "Authorization": "Bearer " + adminToken
-            },
+            headers: authHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify({
               text,
               dedupeKey: sendDedupe.value.trim() || undefined
@@ -738,36 +658,86 @@ export const renderDashboardPage = (input: {
           const payload = await response.json();
           if (!response.ok) throw new Error(payload.message || "未知错误");
           sendMessage.className = "message-box success";
-          sendMessage.textContent = "已入队：deliveryId=" + payload.data.deliveryId + "，状态=" + payload.data.status;
+          sendMessage.textContent = (payload.data.duplicate ? "命中幂等去重：" : "已入队：")
+            + "deliveryId=" + payload.data.deliveryId + "，状态=" + payload.data.status;
+          showToast(payload.data.duplicate ? "命中幂等去重，未重复发送" : "测试消息已入队", "success");
           sendText.value = "";
+          charCount.textContent = "0 / 10000";
           await loadRecentLogs();
         } catch (error) {
+          const msg = error instanceof Error ? error.message : "网络请求失败";
           sendMessage.className = "message-box error";
-          sendMessage.textContent = "发送失败：" + (error instanceof Error ? error.message : "网络请求失败");
+          sendMessage.textContent = "发送失败：" + msg;
+          showToast("发送失败：" + msg, "error");
         } finally {
           sendBtn.disabled = false;
-          sendBtn.textContent = "发送测试消息";
         }
       };
 
+      const scheduleRefresh = () => {
+        if (refreshTimer) {
+          window.clearTimeout(refreshTimer);
+          refreshTimer = null;
+        }
+        if (refreshSeconds <= 0) return;
+        refreshTimer = window.setTimeout(async () => {
+          await Promise.all([loadBotStatus(), loadRecentLogs()]);
+          scheduleRefresh();
+        }, refreshSeconds * 1000);
+      };
+
+      refreshSelect.addEventListener("change", () => {
+        refreshSeconds = Number.parseInt(refreshSelect.value || "0", 10) || 0;
+        refreshMetricValue.textContent = refreshSeconds > 0 ? refreshSeconds + " 秒" : "已关闭";
+        scheduleRefresh();
+      });
+
+      sendText.addEventListener("input", () => {
+        charCount.textContent = sendText.value.length + " / 10000";
+      });
+
+      sendText.addEventListener("keydown", (event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+          event.preventDefault();
+          sendTestMessage();
+        }
+      });
+
+      clearFormBtn.addEventListener("click", () => {
+        sendText.value = "";
+        sendDedupe.value = "";
+        charCount.textContent = "0 / 10000";
+        sendText.focus();
+      });
+
+      copyBotIdBtn.addEventListener("click", () => {
+        if (latestBotId) copyTextWithToast(latestBotId, "已复制 Bot ID");
+      });
+
+      detailCloseBtn.addEventListener("click", () => detailDialog.close());
+      detailCopyBtn.addEventListener("click", () => copyTextWithToast(latestDetailJson, "已复制详情 JSON"));
+
       document.getElementById("refresh-all-btn").addEventListener("click", async () => {
-        await loadBotStatus();
-        await loadRecentLogs();
+        await Promise.all([loadBotStatus(), loadRecentLogs()]);
+        showToast("总览数据已刷新", "success");
       });
       document.getElementById("refresh-status-btn").addEventListener("click", loadBotStatus);
       document.getElementById("refresh-logs-btn").addEventListener("click", loadRecentLogs);
       activateBtn.addEventListener("click", activateBot);
+      compensateBtn.addEventListener("click", compensateQueued);
       sendBtn.addEventListener("click", sendTestMessage);
-
-      const scheduleRefresh = () => window.setTimeout(async () => {
-        await Promise.all([loadBotStatus(), loadRecentLogs()]);
-        scheduleRefresh();
-      }, refreshSeconds * 1000);
 
       loadBotStatus();
       loadRecentLogs();
       if (refreshSeconds > 0) scheduleRefresh();
-    </script>
-  </body>
-</html>`;
+  `;
+
+  return renderAdminDocument({
+    title: "iLink 管理总览",
+    activePage: "dashboard",
+    adminToken: input.adminToken,
+    pageStyles: DASHBOARD_STYLES,
+    bodyHtml,
+    scriptCode
+  });
 };

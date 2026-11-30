@@ -245,6 +245,12 @@ describe("app routes", () => {
     expect(body).toContain("返回管理主页");
     expect(body).toContain("const schedulePoll");
     expect(body).not.toContain("setInterval(fetchStatus");
+    expect(body).toContain('<meta name="color-scheme" content="light dark" />');
+    expect(body).toContain('aria-current="page"');
+    expect(body).toContain('id="qr-countdown"');
+    expect(body).toContain('id="qr-expired-overlay"');
+    const qrScript = body.match(/<script>([\s\S]*)<\/script>/)?.[1] ?? "";
+    expect(() => new Function(qrScript)).not.toThrow();
   });
 
   it("should render dashboard page via query token", async () => {
@@ -260,6 +266,12 @@ describe("app routes", () => {
     expect(body).toContain("12");
     expect(body).toContain("const scheduleRefresh");
     expect(body).not.toContain("window.setInterval");
+    expect(body).toContain('id="theme-toggle-btn"');
+    expect(body).toContain('id="compensate-btn"');
+    expect(body).toContain('id="step-ready"');
+    expect(body).toContain('closedby="any"');
+    const dashScript = body.match(/<script>([\s\S]*)<\/script>/)?.[1] ?? "";
+    expect(() => new Function(dashScript)).not.toThrow();
   });
 
   it("should list deliveries", async () => {
@@ -315,6 +327,11 @@ describe("app routes", () => {
     expect(body).toContain('id="pagination-summary"');
     expect(body).toContain("const renderPagination");
     expect(body).toContain("prevPageBtn.addEventListener");
+    expect(body).toContain('data-status-tab="failed"');
+    expect(body).toContain('id="confirm-delete-dialog"');
+    expect(body).toContain('closedby="any"');
+    expect(body).toContain('class="api-disclosure"');
+    expect(body).not.toContain("window.confirm(");
   });
 
   it("should reject invalid delivery page", async () => {
