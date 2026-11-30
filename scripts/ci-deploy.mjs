@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ACCOUNT_ID_PATTERN = /^[0-9a-f]{32}$/i;
 const PLACEHOLDER_UUID = "00000000-0000-0000-0000-000000000000";
 const SAFE_RESOURCE_NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
 
@@ -63,7 +64,7 @@ export const buildDeployConfig = (templateToml, options) => {
   return rendered;
 };
 
-const runWrangler = (args, secrets) => {
+const runWrangler = (args, secrets, extraEnv = {}) => {
   const wranglerBin = resolve(process.cwd(), "node_modules/wrangler/bin/wrangler.js");
   if (!existsSync(wranglerBin)) {
     throw new Error("Local wrangler binary not found. Run npm ci first.");
@@ -73,6 +74,7 @@ const runWrangler = (args, secrets) => {
     cwd: process.cwd(),
     env: {
       ...process.env,
+      ...extraEnv,
       CI: "true",
       WRANGLER_SEND_METRICS: "false"
     },
@@ -125,6 +127,16 @@ const main = () => {
     process.exit(0);
   }
 
+  if (!dryRun && !ACCOUNT_ID_PATTERN.test(accountId)) {
+    throw new Error("CLOUDFLARE_ACCOUNT_ID must be a valid 32-character hexadecimal account ID.");
+  }
+
+  const wranglerEnv = dryRun
+    ? {}
+    : {
+        CLOUDFLARE_API_TOKEN: apiToken,
+        CLOUDFLARE_ACCOUNT_ID: accountId
+      };
   const secretsToMask = [apiToken, accountId, databaseId, workerName, databaseName, queueName];
   const sourcePath = resolve(process.cwd(), "wrangler.toml");
   const deployConfigPath = resolve(process.cwd(), "wrangler.deploy.toml");
@@ -141,12 +153,12 @@ const main = () => {
   try {
     if (dryRun) {
       console.log("Running wrangler deploy --dry-run with temporary deploy config...");
-      runWrangler(["deploy", "--dry-run", "--config", "wrangler.deploy.toml"], secretsToMask);
+      runWrangler(["deploy", "--dry-run", "--config", "wrangler.deploy.toml"], secretsToMask, wranglerEnv);
       return;
     }
 
     console.log("Applying remote D1 migrations...");
-    runWrangler(["d1", "migrations", "apply", "DB", "--remote", "--config", "wrangler.deploy.toml"], secretsToMask);
+    runWrangler(["d1", "migrations", "apply", "DB", "--remote", "--config", "wrangler.deploy.toml"], secretsToMask, wranglerEnv);
 
     const shortSha = (process.env.GITHUB_SHA ?? "").trim().slice(0, 7);
     const deployArgs = ["deploy", "--config", "wrangler.deploy.toml"];
@@ -155,7 +167,7 @@ const main = () => {
     }
 
     console.log("Deploying Worker to Cloudflare...");
-    runWrangler(deployArgs, secretsToMask);
+    runWrangler(deployArgs, secretsToMask, wranglerEnv);
   } finally {
     if (existsSync(deployConfigPath)) {
       rmSync(deployConfigPath, { force: true });
