@@ -151,6 +151,69 @@ export class DeliveryLogRepository {
     return row ? this.toEntity(row) : null;
   }
 
+  public async getByIds(deliveryIds: string[]): Promise<DeliveryLog[]> {
+    if (deliveryIds.length === 0) {
+      return [];
+    }
+
+    const placeholders = deliveryIds.map(() => "?").join(", ");
+    const result = await this.db
+      .prepare(
+        `
+          SELECT
+            delivery_id,
+            source,
+            trace_id,
+            dedupe_key,
+            idempotency_key,
+            text,
+            meta_json,
+            status,
+            attempts,
+            error,
+            response_code,
+            created_at,
+            updated_at
+          FROM delivery_log
+          WHERE delivery_id IN (${placeholders})
+        `
+      )
+      .bind(...deliveryIds)
+      .all<DeliveryLogRow>();
+
+    return result.results.map((row) => this.toEntity(row));
+  }
+
+  public async getLatestBySource(source: string): Promise<DeliveryLog | null> {
+    const row = await this.db
+      .prepare(
+        `
+          SELECT
+            delivery_id,
+            source,
+            trace_id,
+            dedupe_key,
+            idempotency_key,
+            text,
+            meta_json,
+            status,
+            attempts,
+            error,
+            response_code,
+            created_at,
+            updated_at
+          FROM delivery_log
+          WHERE source = ?
+          ORDER BY created_at DESC, delivery_id DESC
+          LIMIT 1
+        `
+      )
+      .bind(source)
+      .first<DeliveryLogRow>();
+
+    return row ? this.toEntity(row) : null;
+  }
+
   public async list(input: DeliveryListQuery): Promise<DeliveryLog[]> {
     const { whereClause, bindings } = buildDeliveryListFilter(input);
     const statement = this.db
@@ -315,6 +378,36 @@ export class DeliveryLogRepository {
 
   public async markQueuedForReplay(deliveryId: string): Promise<void> {
     await this.update(deliveryId, "queued", 0, null, null);
+  }
+
+  public async markQueuedForReplayIfFailed(deliveryId: string): Promise<boolean> {
+    const result = await this.db
+      .prepare(
+        `
+          UPDATE delivery_log
+          SET status = 'queued', attempts = 0, error = NULL, response_code = NULL, updated_at = ?
+          WHERE delivery_id = ? AND status = 'failed'
+        `
+      )
+      .bind(nowIso(), deliveryId)
+      .run();
+
+    return Number(result.meta.changes ?? 0) > 0;
+  }
+
+  public async markQueuedForCompensation(deliveryId: string, beforeIso: string): Promise<boolean> {
+    const result = await this.db
+      .prepare(
+        `
+          UPDATE delivery_log
+          SET status = 'queued', attempts = 0, error = NULL, response_code = NULL, updated_at = ?
+          WHERE delivery_id = ? AND status = 'queued' AND attempts = 0 AND updated_at <= ?
+        `
+      )
+      .bind(nowIso(), deliveryId, beforeIso)
+      .run();
+
+    return Number(result.meta.changes ?? 0) > 0;
   }
 
   private async getByIdempotencyKey(idempotencyKey: string): Promise<DeliveryLog | null> {

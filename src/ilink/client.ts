@@ -3,10 +3,14 @@ import { IlinkApiError, toErrorMessage } from "../lib/errors";
 import { createIlinkClientId, createWechatUin } from "../lib/id";
 
 const DEFAULT_BASE_URL = "https://ilinkai.weixin.qq.com";
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+const DEFAULT_LONG_POLL_TIMEOUT_MS = 40_000;
 
 interface IlinkClientOptions {
   baseUrl?: string;
   fetchImpl?: typeof fetch;
+  requestTimeoutMs?: number;
+  longPollTimeoutMs?: number;
 }
 
 interface IlinkApiBaseResponse {
@@ -17,13 +21,13 @@ interface IlinkApiBaseResponse {
   error?: string;
 }
 
-interface GetBotQrcodeResponse {
-  qrcode: string;
-  qrcode_img_content: string;
+interface GetBotQrcodeResponse extends IlinkApiBaseResponse {
+  qrcode?: string;
+  qrcode_img_content?: string;
 }
 
-interface GetQrcodeStatusResponse {
-  status: "wait" | "scaned" | "confirmed" | "expired";
+interface GetQrcodeStatusResponse extends IlinkApiBaseResponse {
+  status?: "wait" | "scaned" | "scanned" | "confirmed" | "expired";
   bot_token?: string;
   ilink_bot_id?: string;
   ilink_user_id?: string;
@@ -68,7 +72,7 @@ const classifyErrorCategory = (
 ): "unauthorized" | "context" | "retryable" | "unknown" => {
   const normalized = message.toLowerCase();
 
-  if (httpStatus === 401 || httpStatus === 403 || normalized.includes("unauthorized") || normalized.includes("token")) {
+  if (httpStatus === 401 || httpStatus === 403) {
     return "unauthorized";
   }
 
@@ -76,30 +80,63 @@ const classifyErrorCategory = (
     return "context";
   }
 
-  if ((httpStatus !== undefined && httpStatus >= 500) || normalized.includes("timeout")) {
+  if (normalized.includes("unauthorized") || normalized.includes("token")) {
+    return "unauthorized";
+  }
+
+  if (
+    httpStatus === 408 ||
+    httpStatus === 429 ||
+    (httpStatus !== undefined && httpStatus >= 500) ||
+    normalized.includes("timeout") ||
+    normalized.includes("timed out")
+  ) {
     return "retryable";
   }
 
   return "unknown";
 };
 
+const VALID_QRCODE_STATUSES = new Set(["wait", "scaned", "scanned", "confirmed", "expired"]);
+
 export class IlinkClient {
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly requestTimeoutMs: number;
+  private readonly longPollTimeoutMs: number;
 
   public constructor(options: IlinkClientOptions = {}) {
-    this.baseUrl = options.baseUrl ?? DEFAULT_BASE_URL;
+    this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
     // Cloudflare Workers 的原生 fetch 依赖正确的调用上下文。
     // 这里用箭头函数包一层，避免作为对象属性调用时触发 Illegal invocation。
     this.fetchImpl = options.fetchImpl ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init));
+    this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    this.longPollTimeoutMs = options.longPollTimeoutMs ?? DEFAULT_LONG_POLL_TIMEOUT_MS;
   }
 
   public async getBotQrcode(): Promise<{ qrcode: string; qrcodeImgContent: string }> {
-    const response = await this.request<GetBotQrcodeResponse>("GET", "/ilink/bot/get_bot_qrcode?bot_type=3", {
+    const path = "/ilink/bot/get_bot_qrcode?bot_type=3";
+    const upstreamUrl = `${this.baseUrl}${path}`;
+    const response = await this.request<GetBotQrcodeResponse>("GET", path, {
       extraHeaders: {
         "iLink-App-ClientVersion": "1"
       }
     });
+
+    this.assertIlinkBody(response, 200, upstreamUrl);
+
+    if (
+      typeof response.qrcode !== "string" ||
+      response.qrcode.trim() === "" ||
+      typeof response.qrcode_img_content !== "string" ||
+      response.qrcode_img_content.trim() === ""
+    ) {
+      throw new IlinkApiError("iLink 返回了不完整的二维码数据。", {
+        category: "unknown",
+        httpStatus: 200,
+        upstreamUrl
+      });
+    }
 
     return {
       qrcode: response.qrcode,
@@ -114,15 +151,23 @@ export class IlinkClient {
     ilinkUserId: string | null;
   }> {
     const encodedQrcode = encodeURIComponent(qrcode);
-    const response = await this.request<GetQrcodeStatusResponse>(
-      "GET",
-      `/ilink/bot/get_qrcode_status?qrcode=${encodedQrcode}`,
-      {
-        extraHeaders: {
-          "iLink-App-ClientVersion": "1"
-        }
+    const path = `/ilink/bot/get_qrcode_status?qrcode=${encodedQrcode}`;
+    const upstreamUrl = `${this.baseUrl}${path}`;
+    const response = await this.request<GetQrcodeStatusResponse>("GET", path, {
+      extraHeaders: {
+        "iLink-App-ClientVersion": "1"
       }
-    );
+    });
+
+    this.assertIlinkBody(response, 200, upstreamUrl);
+
+    if (typeof response.status !== "string" || !VALID_QRCODE_STATUSES.has(response.status)) {
+      throw new IlinkApiError("iLink 返回了未知的扫码状态。", {
+        category: "unknown",
+        httpStatus: 200,
+        upstreamUrl
+      });
+    }
 
     return {
       status: response.status === "scaned" ? "scanned" : response.status,
@@ -135,6 +180,7 @@ export class IlinkClient {
   public async getUpdates(bot: BotState): Promise<{ getUpdatesBuf: string | null; messages: UpdateMessage[] }> {
     const response = await this.request<GetUpdatesResponse>("POST", "/ilink/bot/getupdates", {
       token: bot.botToken,
+      timeoutMs: this.longPollTimeoutMs,
       body: {
         get_updates_buf: bot.getUpdatesBuf ?? "",
         base_info: {
@@ -216,9 +262,11 @@ export class IlinkClient {
       token?: string;
       body?: Record<string, unknown>;
       extraHeaders?: Record<string, string>;
+      timeoutMs?: number;
     } = {}
   ): Promise<T> {
     const upstreamUrl = `${this.baseUrl}${path}`;
+    const timeoutMs = options.timeoutMs ?? this.requestTimeoutMs;
     const headers = new Headers(options.extraHeaders);
     headers.set("AuthorizationType", "ilink_bot_token");
     headers.set("X-WECHAT-UIN", createWechatUin());
@@ -233,17 +281,26 @@ export class IlinkClient {
       body = JSON.stringify(options.body);
     }
 
+    const signal =
+      timeoutMs > 0 && typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+        ? AbortSignal.timeout(timeoutMs)
+        : undefined;
+
     let response: Response;
     try {
       response = await this.fetchImpl(upstreamUrl, {
         method,
         headers,
-        body
+        body,
+        signal
       });
     } catch (error) {
       console.error("[iLink] network failure", {
+        component: "ilink-client",
+        event: "network_failure",
         upstreamUrl,
         method,
+        timeoutMs,
         error: error instanceof Error
           ? {
               name: error.name,

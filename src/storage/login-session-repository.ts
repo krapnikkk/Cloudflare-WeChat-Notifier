@@ -91,5 +91,19 @@ export class LoginSessionRepository {
       .bind(status, botId, updatedAt, sessionId)
       .run();
   }
+
+  public async deleteExpiredBefore(beforeIso: string): Promise<number> {
+    const result = await this.db
+      .prepare(
+        `
+          DELETE FROM login_session
+          WHERE expires_at < ?
+        `
+      )
+      .bind(beforeIso)
+      .run();
+
+    return Number(result.meta.changes ?? 0);
+  }
 }
 

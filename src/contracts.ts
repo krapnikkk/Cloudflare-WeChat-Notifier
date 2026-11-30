@@ -149,7 +149,7 @@ export interface KeepaliveConfig {
 
 export interface ScheduledKeepaliveResult {
   enqueued: boolean;
-  reason: "disabled" | "not_due" | "queued" | "duplicate";
+  reason: "disabled" | "bot_not_ready" | "not_due" | "queued" | "duplicate";
   deliveryId: string | null;
   lastDeliveryId: string | null;
   lastCreatedAt: string | null;
@@ -169,6 +169,7 @@ export interface AdminService {
   getLoginStatus(sessionId: string): Promise<LoginStatusResponse>;
   activateBot(): Promise<ActivateBotResponse>;
   getBotStatus(): Promise<BotStatusView>;
+  cleanupExpiredLoginSessions?(olderThanHours?: number): Promise<number>;
 }
 
 export interface DeliveryService {

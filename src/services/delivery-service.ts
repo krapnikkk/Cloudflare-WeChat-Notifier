@@ -21,7 +21,10 @@ import { DeliveryLogRepository } from "../storage/delivery-log-repository";
 
 const RETRYABLE_ATTEMPTS = 3;
 const MS_PER_HOUR = 60 * 60 * 1000;
+const STALE_QUEUED_MAX_AGE_MS = 24 * MS_PER_HOUR;
 const REPLAYABLE_STATUS_MESSAGE = "仅支持重发 failed 状态的投递记录。";
+const REPLAY_CONFLICT_MESSAGE = "该投递记录状态已变更，请刷新后重试。";
+const STALE_QUEUED_EXPIRED_MESSAGE = "队列超过 24 小时未被消费，已自动停止补偿，请检查 Queue 消费者后手动重发。";
 
 export class DefaultDeliveryService {
   public constructor(
@@ -100,12 +103,28 @@ export class DefaultDeliveryService {
   }
 
   public async replayDeliveries(deliveryIds: string[]): Promise<ReplayDeliveriesResult> {
-    const items: ReplayDeliveryResult[] = [];
+    const byId = new Map<string, DeliveryLog>();
+    if (typeof this.deliveryLogRepository.getByIds === "function") {
+      const deliveries = await this.deliveryLogRepository.getByIds(deliveryIds);
+      for (const delivery of deliveries) {
+        byId.set(delivery.deliveryId, delivery);
+      }
+    } else {
+      for (const deliveryId of deliveryIds) {
+        const delivery = await this.deliveryLogRepository.getById(deliveryId);
+        if (delivery) {
+          byId.set(delivery.deliveryId, delivery);
+        }
+      }
+    }
+
+    const resultById = new Map<string, ReplayDeliveryResult>();
+    const claimedIds: string[] = [];
 
     for (const deliveryId of deliveryIds) {
-      const delivery = await this.deliveryLogRepository.getById(deliveryId);
+      const delivery = byId.get(deliveryId);
       if (!delivery) {
-        items.push({
+        resultById.set(deliveryId, {
           deliveryId,
           status: "failed",
           replayed: false,
@@ -115,7 +134,7 @@ export class DefaultDeliveryService {
       }
 
       if (delivery.status !== "failed") {
-        items.push({
+        resultById.set(deliveryId, {
           deliveryId,
           status: delivery.status,
           replayed: false,
@@ -125,9 +144,26 @@ export class DefaultDeliveryService {
       }
 
       try {
-        items.push(await this.replayFailedDelivery(delivery));
+        const claimed = await this.claimFailedForReplay(deliveryId);
+        if (!claimed) {
+          resultById.set(deliveryId, {
+            deliveryId,
+            status: delivery.status,
+            replayed: false,
+            error: REPLAY_CONFLICT_MESSAGE
+          });
+          continue;
+        }
+
+        claimedIds.push(deliveryId);
+        resultById.set(deliveryId, {
+          deliveryId,
+          status: "queued",
+          replayed: true,
+          error: null
+        });
       } catch (error) {
-        items.push({
+        resultById.set(deliveryId, {
           deliveryId,
           status: "failed",
           replayed: false,
@@ -136,7 +172,48 @@ export class DefaultDeliveryService {
       }
     }
 
-    return { items };
+    if (claimedIds.length > 0) {
+      if (typeof this.queue.sendBatch === "function" && claimedIds.length > 1) {
+        try {
+          await this.queue.sendBatch(
+            claimedIds.map((deliveryId) => ({
+              body: { deliveryId },
+              contentType: "json"
+            }))
+          );
+        } catch (error) {
+          const message = `消息重新入队失败: ${toErrorMessage(error)}`;
+          await Promise.all(
+            claimedIds.map((deliveryId) => this.deliveryLogRepository.markFailed(deliveryId, 0, message, null))
+          );
+          for (const deliveryId of claimedIds) {
+            resultById.set(deliveryId, {
+              deliveryId,
+              status: "failed",
+              replayed: false,
+              error: message
+            });
+          }
+        }
+      } else {
+        for (const deliveryId of claimedIds) {
+          try {
+            await this.sendDeliveryToQueue(deliveryId);
+          } catch (error) {
+            resultById.set(deliveryId, {
+              deliveryId,
+              status: "failed",
+              replayed: false,
+              error: toErrorMessage(error)
+            });
+          }
+        }
+      }
+    }
+
+    return {
+      items: deliveryIds.map((deliveryId) => resultById.get(deliveryId)!)
+    };
   }
 
   public async deleteCompletedDeliveries(deliveryIds: string[]): Promise<DeleteDeliveriesResult> {
@@ -154,7 +231,10 @@ export class DefaultDeliveryService {
 
     for (const delivery of deliveries) {
       try {
-        await this.deliveryLogRepository.markQueuedForReplay(delivery.deliveryId);
+        const claimed = await this.claimFailedForReplay(delivery.deliveryId);
+        if (!claimed) {
+          continue;
+        }
         await this.sendDeliveryToQueue(delivery.deliveryId);
         items.push({
           deliveryId: delivery.deliveryId,
@@ -186,7 +266,8 @@ export class DefaultDeliveryService {
     olderThanMinutes: number;
     source?: string;
   }): Promise<CompensateStaleQueuedResult> {
-    const cutoff = new Date(Date.now() - query.olderThanMinutes * 60 * 1000).toISOString();
+    const nowMs = Date.now();
+    const cutoff = new Date(nowMs - query.olderThanMinutes * 60 * 1000).toISOString();
     const deliveries = await this.deliveryLogRepository.listStaleQueuedAttemptsZero({
       limit: query.limit,
       beforeIso: cutoff,
@@ -195,8 +276,27 @@ export class DefaultDeliveryService {
     const items: ReplayDeliveryResult[] = [];
 
     for (const delivery of deliveries) {
+      const createdAtMs = Date.parse(delivery.createdAt);
+      if (Number.isFinite(createdAtMs) && nowMs - createdAtMs >= STALE_QUEUED_MAX_AGE_MS) {
+        await this.deliveryLogRepository.markFailed(delivery.deliveryId, 0, STALE_QUEUED_EXPIRED_MESSAGE, null);
+        items.push({
+          deliveryId: delivery.deliveryId,
+          status: "failed",
+          replayed: false,
+          error: STALE_QUEUED_EXPIRED_MESSAGE
+        });
+        continue;
+      }
+
       try {
-        await this.deliveryLogRepository.markQueuedForReplay(delivery.deliveryId);
+        const claimed =
+          typeof this.deliveryLogRepository.markQueuedForCompensation === "function"
+            ? await this.deliveryLogRepository.markQueuedForCompensation(delivery.deliveryId, cutoff)
+            : (await this.deliveryLogRepository.markQueuedForReplay(delivery.deliveryId), true);
+        if (!claimed) {
+          continue;
+        }
+
         await this.sendDeliveryToQueue(delivery.deliveryId);
         items.push({
           deliveryId: delivery.deliveryId,
@@ -236,11 +336,23 @@ export class DefaultDeliveryService {
       };
     }
 
-    const latest = (await this.listDeliveries({ limit: 1, page: 1, source: config.source })).items[0] ?? null;
+    const botStatus = await this.botRepository.getStatusView();
+    if (botStatus.status !== "ready") {
+      return {
+        enqueued: false,
+        reason: "bot_not_ready",
+        deliveryId: null,
+        lastDeliveryId: null,
+        lastCreatedAt: null,
+        nextDueAt: null
+      };
+    }
+
+    const latest = await this.deliveryLogRepository.getLatestBySource(config.source);
     const intervalMs = config.intervalHours * MS_PER_HOUR;
     const nextDueAt = latest ? new Date(new Date(latest.createdAt).getTime() + intervalMs) : null;
 
-    if (nextDueAt && nextDueAt.getTime() > now.getTime()) {
+    if (latest && nextDueAt && nextDueAt.getTime() > now.getTime()) {
       return {
         enqueued: false,
         reason: "not_due",
@@ -282,6 +394,15 @@ export class DefaultDeliveryService {
       };
     }
 
+    if (delivery.status === "delivered") {
+      return {
+        outcome: "ack",
+        deliveryStatus: "delivered",
+        error: null,
+        responseCode: delivery.responseCode
+      };
+    }
+
     const bot = await this.botRepository.getCurrent();
     if (!bot) {
       const message = "未找到已登录 bot，请重新登录。";
@@ -308,7 +429,9 @@ export class DefaultDeliveryService {
 
     try {
       await this.ilinkClient.sendMessage(bot, delivery.text);
-      await this.botRepository.setLastError(null);
+      if (bot.lastError !== null) {
+        await this.botRepository.setLastError(null);
+      }
       await this.deliveryLogRepository.markDelivered(deliveryId, attempts, 200);
       return {
         outcome: "ack",
@@ -417,6 +540,15 @@ export class DefaultDeliveryService {
     }
   }
 
+  private async claimFailedForReplay(deliveryId: string): Promise<boolean> {
+    if (typeof this.deliveryLogRepository.markQueuedForReplayIfFailed === "function") {
+      return this.deliveryLogRepository.markQueuedForReplayIfFailed(deliveryId);
+    }
+
+    await this.deliveryLogRepository.markQueuedForReplay(deliveryId);
+    return true;
+  }
+
   private async replayFailedDelivery(delivery: DeliveryLog): Promise<ReplayDeliveryResult> {
     if (delivery.status !== "failed") {
       throw new AppError(409, "delivery_not_replayable", REPLAYABLE_STATUS_MESSAGE, {
@@ -425,7 +557,13 @@ export class DefaultDeliveryService {
       });
     }
 
-    await this.deliveryLogRepository.markQueuedForReplay(delivery.deliveryId);
+    const claimed = await this.claimFailedForReplay(delivery.deliveryId);
+    if (!claimed) {
+      throw new AppError(409, "delivery_not_replayable", REPLAY_CONFLICT_MESSAGE, {
+        status: delivery.status
+      });
+    }
+
     await this.sendDeliveryToQueue(delivery.deliveryId);
 
     return {

@@ -43,7 +43,7 @@ flowchart LR
 | 能力 | 说明 |
 |---|---|
 | Webhook 入站 | 通过 `POST /webhook/:source` 接收业务系统通知，校验后快速入队，立即返回 `202` |
-| iLink 协议封装 | 内置 `get_bot_qrcode`、`get_qrcode_status`、`getupdates`、`sendmessage`、`sendtyping` |
+| iLink 协议封装 | 内置 `get_bot_qrcode`、`get_qrcode_status`、`getupdates`、`sendMessage`、`sendtyping` |
 | Bot 扫码登录 | 提供二维码会话创建、扫码状态轮询、登录结果持久化 |
 | Bot 激活 | 首次登录后可主动执行激活，拿到 `context_token` 与 `get_updates_buf` |
 | 异步投递 | 通过 Cloudflare Queues 解耦入站和发信，支持失败重试 |
@@ -211,14 +211,17 @@ http://127.0.0.1:8787/admin/deliveries/page?token=ADMIN_TOKEN&status=failed&limi
 | 方法 | 路径 | 鉴权方式 | 说明 |
 |---|---|---|---|
 | `GET` | `/healthz` | 无 | 健康检查，返回数据库和队列状态 |
-| `POST` | `/admin/bot/login/qrcode` | `Authorization: Bearer ADMIN_TOKEN` | 创建登录二维码会话 |
+| `POST` | `/admin/bot/login/qrcode` | `Authorization: Bearer ADMIN_TOKEN` 或 `?token=` | 创建登录二维码会话 |
 | `GET` | `/admin/bot/login/status/:sessionId` | `Authorization: Bearer ADMIN_TOKEN` 或 `?token=` | 查询扫码状态 |
 | `POST` | `/admin/bot/activate` | `Authorization: Bearer ADMIN_TOKEN` 或 `?token=` | 激活 bot，尝试获取 `context_token` |
 | `GET` | `/admin/bot/status` | `Authorization: Bearer ADMIN_TOKEN` 或 `?token=` | 查询当前 bot 状态 |
 | `GET` | `/admin/deliveries` | `Authorization: Bearer ADMIN_TOKEN` 或 `?token=` | 查询投递日志列表；支持 `page`（默认 `1`）和 `limit` |
 | `GET` | `/admin/deliveries/:deliveryId` | `Authorization: Bearer ADMIN_TOKEN` 或 `?token=` | 查询单条投递详情 |
+| `POST` | `/admin/deliveries/:deliveryId/replay` | `Authorization: Bearer ADMIN_TOKEN` 或 `?token=` | 重发单条 `failed` 状态的投递记录 |
 | `POST` | `/admin/deliveries/batch/replay` | `Authorization: Bearer ADMIN_TOKEN` 或 `?token=` | 批量重发指定的失败投递，JSON 传入 `deliveryIds`（最多 100 条） |
 | `POST` | `/admin/deliveries/batch/delete` | `Authorization: Bearer ADMIN_TOKEN` 或 `?token=` | 批量删除已结束的投递日志并移除对应幂等记录，JSON 传入 `deliveryIds`（最多 100 条） |
+| `POST` | `/admin/deliveries/replay-ret2` | `Authorization: Bearer ADMIN_TOKEN` 或 `?token=` | 按条件批量重发 `iLink ret=-2` 失败记录 |
+| `POST` | `/admin/deliveries/compensate-queued` | `Authorization: Bearer ADMIN_TOKEN` 或 `?token=` | 手动补偿长时间滞留在 `queued` 状态的投递 |
 | `POST` | `/api/send` | `Authorization: Bearer ADMIN_TOKEN` | 管理员手动发送测试消息 |
 | `POST` | `/webhook/:source` | `X-Webhook-Token` | 外部系统推送通知入口 |
 
@@ -263,14 +266,14 @@ curl "http://127.0.0.1:8787/admin/deliveries?token=ADMIN_TOKEN&limit=20&status=d
 
 | 路径 | 说明 |
 |---|---|
-| `src/index.ts` | Worker 入口，同时处理 HTTP 和 Queue Consumer |
-| `src/app.ts` | Hono 路由定义和鉴权 |
+| `src/index.ts` | Worker 入口，同时处理 HTTP、Queue Consumer 和 Scheduled Cron（补偿、保活、清理过期会话） |
+| `src/app.ts` | Hono 路由定义、鉴权和安全响应头 |
 | `src/ilink/client.ts` | iLink 协议客户端 |
 | `src/services/` | 管理、投递、健康检查等业务服务 |
 | `src/storage/` | D1 仓储层 |
 | `src/lib/` | 加密、校验、页面模板、错误处理等基础能力 |
 | `src/queue/consumer.ts` | Queue 消费与重试流程 |
-| `migrations/0001_init.sql` | D1 初始化表结构 |
+| `migrations/` | D1 表结构与索引迁移（`0001_init.sql`、`0002_indexes.sql`） |
 | `test/` | Vitest 测试用例 |
 
 ---

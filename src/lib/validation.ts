@@ -1,9 +1,37 @@
 import type { IncomingMessagePayload } from "../contracts";
 import { AppError } from "./errors";
 
+export const MAX_JSON_BODY_BYTES = 64 * 1024;
+export const MAX_TEXT_LENGTH = 10_000;
+export const MAX_KEY_LENGTH = 128;
+export const MAX_META_JSON_BYTES = 16 * 1024;
+
+const textEncoder = new TextEncoder();
+
 export const parseJsonBody = async (request: Request): Promise<unknown> => {
+  const contentLengthHeader = request.headers.get("Content-Length");
+  if (contentLengthHeader) {
+    const contentLength = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(contentLength) && contentLength > MAX_JSON_BODY_BYTES) {
+      throw new AppError(413, "payload_too_large", "请求体过大，最大支持 64KB。");
+    }
+  }
+
+  let rawText: string;
   try {
-    return await request.json<unknown>();
+    rawText = await request.text();
+  } catch (error) {
+    throw new AppError(400, "invalid_json", "请求体必须是合法 JSON。", {
+      cause: error instanceof Error ? error.message : String(error)
+    });
+  }
+
+  if (textEncoder.encode(rawText).byteLength > MAX_JSON_BODY_BYTES) {
+    throw new AppError(413, "payload_too_large", "请求体过大，最大支持 64KB。");
+  }
+
+  try {
+    return JSON.parse(rawText) as unknown;
   } catch (error) {
     throw new AppError(400, "invalid_json", "请求体必须是合法 JSON。", {
       cause: error instanceof Error ? error.message : String(error)
@@ -35,8 +63,26 @@ export const validateIncomingMessage = (input: unknown): IncomingMessagePayload 
     throw new AppError(400, "missing_text", "text 不能为空。");
   }
 
-  if (meta !== undefined && (typeof meta !== "object" || meta === null || Array.isArray(meta))) {
-    throw new AppError(400, "invalid_meta", "meta 必须是对象。");
+  if (text.length > MAX_TEXT_LENGTH) {
+    throw new AppError(400, "text_too_long", `text 长度不能超过 ${MAX_TEXT_LENGTH} 个字符。`);
+  }
+
+  if (traceId && traceId.length > MAX_KEY_LENGTH) {
+    throw new AppError(400, "invalid_trace_id", `traceId 长度不能超过 ${MAX_KEY_LENGTH} 个字符。`);
+  }
+
+  if (dedupeKey && dedupeKey.length > MAX_KEY_LENGTH) {
+    throw new AppError(400, "invalid_dedupe_key", `dedupeKey 长度不能超过 ${MAX_KEY_LENGTH} 个字符。`);
+  }
+
+  if (meta !== undefined) {
+    if (typeof meta !== "object" || meta === null || Array.isArray(meta)) {
+      throw new AppError(400, "invalid_meta", "meta 必须是对象。");
+    }
+
+    if (textEncoder.encode(JSON.stringify(meta)).byteLength > MAX_META_JSON_BYTES) {
+      throw new AppError(400, "meta_too_large", "meta 序列化后不能超过 16KB。");
+    }
   }
 
   return {

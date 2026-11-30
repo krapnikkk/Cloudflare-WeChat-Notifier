@@ -459,4 +459,97 @@ describe("app routes", () => {
     expect(body.details.category).toBe("retryable");
     expect(body.details.upstreamUrl).toContain("/ilink/bot/get_bot_qrcode");
   });
+
+  it("should return 503 on /healthz when database reports error", async () => {
+    const context = createContext();
+    context.services.health.probe = vi.fn().mockResolvedValue({
+      service: "ilink-cloudflare",
+      timestamp: "2026-03-26T00:00:00.000Z",
+      database: "error",
+      queue: "configured",
+      botStatus: "error"
+    });
+
+    const app = createApp(context);
+    const response = await app.request("http://localhost/healthz");
+    const body = (await response.json()) as { code: number; data: { database: string } };
+
+    expect(response.status).toBe(503);
+    expect(body.code).toBe(503);
+    expect(body.data.database).toBe("error");
+  });
+
+  it("should set strict security headers and escape script tags on admin HTML pages", async () => {
+    const context = createContext();
+    context.config.adminToken = "</script><img src=x>";
+    const app = createApp(context);
+
+    const response = await app.request(
+      "http://localhost/admin/dashboard?token=" + encodeURIComponent(context.config.adminToken)
+    );
+    const body = await response.text();
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+    expect(response.headers.get("X-Frame-Options")).toBe("DENY");
+    expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(response.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+    expect(body).not.toContain('const adminToken = "</script>');
+    expect(body).toContain("\\u003c/script\\u003e");
+  });
+
+  it("should reject oversized text and payloads on webhook endpoints", async () => {
+    const app = createApp(createContext());
+
+    const longTextRes = await app.request("http://localhost/webhook/github", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Webhook-Token": "webhook-token"
+      },
+      body: JSON.stringify({
+        text: "x".repeat(10_001)
+      })
+    });
+    expect(longTextRes.status).toBe(400);
+    expect(((await longTextRes.json()) as { error: string }).error).toBe("text_too_long");
+
+    const hugeBodyRes = await app.request("http://localhost/webhook/github", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Webhook-Token": "webhook-token"
+      },
+      body: JSON.stringify({
+        text: "ok",
+        meta: { blob: "y".repeat(70_000) }
+      })
+    });
+    expect(hugeBodyRes.status).toBe(413);
+    expect(((await hugeBodyRes.json()) as { error: string }).error).toBe("payload_too_large");
+  });
+
+  it("should sanitize unexpected 500 error responses", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const context = createContext();
+    context.services.delivery.enqueueDelivery = vi.fn().mockRejectedValue(new Error("SQLITE_ERROR: secret_column"));
+
+    const app = createApp(context);
+    const response = await app.request("http://localhost/webhook/github", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Webhook-Token": "webhook-token"
+      },
+      body: JSON.stringify({ text: "hello" })
+    });
+    const body = (await response.json()) as { code: number; error: string; message: string; details: unknown };
+
+    expect(response.status).toBe(500);
+    expect(body.error).toBe("internal_error");
+    expect(body.message).not.toContain("SQLITE_ERROR");
+    expect(body.details).toBeNull();
+    expect(consoleErrorSpy).toHaveBeenCalled();
+    consoleErrorSpy.mockRestore();
+  });
 });

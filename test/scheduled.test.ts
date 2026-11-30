@@ -18,7 +18,8 @@ const createContext = (): AppContext => ({
       createLoginQrcode: vi.fn(),
       getLoginStatus: vi.fn(),
       activateBot: vi.fn(),
-      getBotStatus: vi.fn()
+      getBotStatus: vi.fn(),
+      cleanupExpiredLoginSessions: vi.fn().mockResolvedValue(3)
     },
     delivery: {
       enqueueDelivery: vi.fn(),
@@ -84,6 +85,14 @@ describe("scheduled handler", () => {
         enqueued: true,
         reason: "queued",
         deliveryId: "delivery-keepalive"
+      })
+    );
+    expect(context.services.admin.cleanupExpiredLoginSessions).toHaveBeenCalledWith(24);
+    expect(console.log).toHaveBeenCalledWith(
+      "[scheduled] login_session_cleanup",
+      expect.objectContaining({
+        event: "login_session_cleanup",
+        deletedSessions: 3
       })
     );
   });

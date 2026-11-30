@@ -1,10 +1,4 @@
-const escapeHtml = (input: string): string =>
-  input
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
+import { escapeHtml, serializeForScript } from "./html";
 
 export const renderDeliveryLogPage = (input: {
   adminToken: string;
@@ -521,7 +515,7 @@ export const renderDeliveryLogPage = (input: {
           <div class="hero">
             <div>
               <h1>投递日志中心</h1>
-              <p>复用现有管理接口的只读日志页，支持状态筛选、按来源过滤、自动刷新和单条详情查看。</p>
+              <p>支持状态与来源筛选、分页检索、自动刷新、单条详情查看，以及失败重发与已结束日志批量清理。</p>
               <div class="pill" id="status-pill" aria-live="polite">正在准备日志视图...</div>
             </div>
             <div class="actions">
@@ -643,12 +637,18 @@ export const renderDeliveryLogPage = (input: {
     </main>
 
     <script>
-      const adminToken = ${JSON.stringify(input.adminToken)};
-      const initialStatus = ${JSON.stringify(input.initialStatus ?? "")};
-      const initialSource = ${JSON.stringify(input.initialSource ?? "")};
-      const initialLimit = ${JSON.stringify(String(input.initialLimit))};
-      const initialPage = ${JSON.stringify(String(input.initialPage))};
-      const initialRefreshSeconds = ${JSON.stringify(String(input.initialRefreshSeconds))};
+      const adminToken = ${serializeForScript(input.adminToken)};
+      const initialStatus = ${serializeForScript(input.initialStatus ?? "")};
+      const initialSource = ${serializeForScript(input.initialSource ?? "")};
+      const initialLimit = ${serializeForScript(String(input.initialLimit))};
+      const initialPage = ${serializeForScript(String(input.initialPage))};
+      const initialRefreshSeconds = ${serializeForScript(String(input.initialRefreshSeconds))};
+      const authHeaders = (extra = {}) => ({ Authorization: "Bearer " + adminToken, ...extra });
+      const formatTimestamp = (value) => {
+        if (!value) return "-";
+        const parsed = new Date(value);
+        return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString("zh-CN", { hour12: false });
+      };
 
       const statusInput = document.getElementById("status-input");
       const sourceInput = document.getElementById("source-input");
@@ -697,9 +697,9 @@ export const renderDeliveryLogPage = (input: {
         return "queued";
       };
 
-      const buildApiUrl = () => {
+      const buildApiUrl = (includeToken = false) => {
         const url = new URL("/admin/deliveries", window.location.origin);
-        url.searchParams.set("token", adminToken);
+        if (includeToken) url.searchParams.set("token", adminToken);
         url.searchParams.set("limit", limitInput.value || "20");
         url.searchParams.set("page", String(currentPage));
         if (statusInput.value) url.searchParams.set("status", statusInput.value);
@@ -808,7 +808,7 @@ export const renderDeliveryLogPage = (input: {
             const responseCode = item.responseCode ?? "-";
             return '<tr>'
               + '<td class="select-cell" data-label="选择"><input type="checkbox" data-bulk-delivery-id="' + escapeHtml(item.deliveryId) + '" data-bulk-delivery-status="' + escapeHtml(item.status) + '" aria-label="选择日志 ' + escapeHtml(item.deliveryId) + '"' + (selectedDeliveryIds.has(item.deliveryId) ? ' checked' : '') + ' /></td>'
-              + '<td data-label="时间"><div>' + escapeHtml(item.createdAt) + '</div><div class="tiny"><code class="mono">' + escapeHtml(item.deliveryId) + '</code></div></td>'
+              + '<td data-label="时间"><div title="' + escapeHtml(item.createdAt) + '">' + escapeHtml(formatTimestamp(item.createdAt)) + '</div><div class="tiny"><code class="mono">' + escapeHtml(item.deliveryId) + '</code></div></td>'
               + '<td data-label="状态"><span class="badge ' + badgeClass(item.status) + '">' + escapeHtml(item.status) + '</span></td>'
               + '<td data-label="Source">' + escapeHtml(item.source) + '</td>'
               + '<td data-label="消息预览"><div class="text-preview">' + escapeHtml(preview) + '</div></td>'
@@ -861,8 +861,8 @@ export const renderDeliveryLogPage = (input: {
 
         try {
           const response = await fetch(
-            "/admin/deliveries/" + encodeURIComponent(deliveryId) + "/replay?token=" + encodeURIComponent(adminToken),
-            { method: "POST" }
+            "/admin/deliveries/" + encodeURIComponent(deliveryId) + "/replay",
+            { method: "POST", headers: authHeaders() }
           );
           const payload = await response.json();
           if (!response.ok) throw new Error(payload.message || "未知错误");
@@ -890,11 +890,11 @@ export const renderDeliveryLogPage = (input: {
         setPageState("正在重发选中的失败消息...", "info");
 
         try {
-          const response = await fetch("/admin/deliveries/batch/replay?token=" + encodeURIComponent(adminToken), {
+          const response = await fetch("/admin/deliveries/batch/replay", {
             method: "POST",
-            headers: {
+            headers: authHeaders({
               "Content-Type": "application/json"
-            },
+            }),
             body: JSON.stringify({ deliveryIds })
           });
           const payload = await response.json();
@@ -931,11 +931,11 @@ export const renderDeliveryLogPage = (input: {
         setPageState("正在删除已结束日志...", "info");
 
         try {
-          const response = await fetch("/admin/deliveries/batch/delete?token=" + encodeURIComponent(adminToken), {
+          const response = await fetch("/admin/deliveries/batch/delete", {
             method: "POST",
-            headers: {
+            headers: authHeaders({
               "Content-Type": "application/json"
-            },
+            }),
             body: JSON.stringify({ deliveryIds })
           });
           const payload = await response.json();
@@ -965,7 +965,9 @@ export const renderDeliveryLogPage = (input: {
         const originalText = button.textContent;
         button.textContent = "加载中...";
         try {
-          const response = await fetch("/admin/deliveries/" + encodeURIComponent(deliveryId) + "?token=" + encodeURIComponent(adminToken));
+          const response = await fetch("/admin/deliveries/" + encodeURIComponent(deliveryId), {
+            headers: authHeaders()
+          });
           const payload = await response.json();
           if (!response.ok) throw new Error(payload.message || "未知错误");
           detailState.textContent = "当前查看：" + deliveryId;
@@ -1000,7 +1002,7 @@ export const renderDeliveryLogPage = (input: {
         refreshBtn.textContent = "刷新中...";
 
         try {
-          const response = await fetch(url);
+          const response = await fetch(url, { headers: authHeaders() });
           const payload = await response.json();
           if (!response.ok) {
             setPageState("日志加载失败：" + payload.message, "error");
@@ -1112,7 +1114,7 @@ export const renderDeliveryLogPage = (input: {
 
       copyUrlBtn.addEventListener("click", async () => {
         try {
-          await navigator.clipboard.writeText(buildApiUrl().toString());
+          await navigator.clipboard.writeText(buildApiUrl(true).toString());
           setPageState("含管理凭证的 API 地址已复制，请妥善保管", "success");
         } catch {
           setPageState("复制失败，请允许剪贴板权限后重试；页面不会显示完整 token。", "error");

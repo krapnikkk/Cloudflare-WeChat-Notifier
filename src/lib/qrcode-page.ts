@@ -1,10 +1,4 @@
-const escapeHtml = (input: string): string =>
-  input
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
+import { escapeHtml, serializeForScript } from "./html";
 
 export const renderQrcodeLoginPage = (input: {
   sessionId: string;
@@ -236,8 +230,9 @@ export const renderQrcodeLoginPage = (input: {
     </main>
 
     <script>
-      const adminToken = ${JSON.stringify(input.adminToken)};
-      const sessionId = ${JSON.stringify(input.sessionId)};
+      const adminToken = ${serializeForScript(input.adminToken)};
+      const sessionId = ${serializeForScript(input.sessionId)};
+      const authHeaders = () => ({ Authorization: "Bearer " + adminToken });
       const statusBox = document.getElementById("status-box");
       const hintBox = document.getElementById("hint-box");
       const activateBtn = document.getElementById("activate-btn");
@@ -257,7 +252,9 @@ export const renderQrcodeLoginPage = (input: {
       const fetchStatus = async () => {
         if (!polling) return;
         try {
-          const response = await fetch("/admin/bot/login/status/" + encodeURIComponent(sessionId) + "?token=" + encodeURIComponent(adminToken));
+          const response = await fetch("/admin/bot/login/status/" + encodeURIComponent(sessionId), {
+            headers: authHeaders()
+          });
           const payload = await response.json();
           if (!response.ok) throw new Error(payload.message || "未知错误");
 
@@ -287,8 +284,9 @@ export const renderQrcodeLoginPage = (input: {
         activateBtn.textContent = "激活中...";
         setStatus("正在尝试激活...", "info");
         try {
-          const response = await fetch("/admin/bot/activate?token=" + encodeURIComponent(adminToken), {
-            method: "POST"
+          const response = await fetch("/admin/bot/activate", {
+            method: "POST",
+            headers: authHeaders()
           });
           const payload = await response.json();
           if (!response.ok) throw new Error(payload.message || "未知错误");

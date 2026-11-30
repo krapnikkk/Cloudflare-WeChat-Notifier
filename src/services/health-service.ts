@@ -17,10 +17,14 @@ export class DefaultHealthService {
       database = "error";
     }
 
-    let botStatus: BotStatus = "not_logged_in";
-    const currentBot = await this.botRepository.getCurrent();
-    if (currentBot) {
-      botStatus = currentBot.status;
+    let botStatus: BotStatus = database === "ok" ? "not_logged_in" : "error";
+    if (database === "ok") {
+      try {
+        const view = await this.botRepository.getStatusView();
+        botStatus = view.status;
+      } catch {
+        botStatus = "error";
+      }
     }
 
     return {

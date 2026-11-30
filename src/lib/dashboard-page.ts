@@ -1,10 +1,4 @@
-const escapeHtml = (input: string): string =>
-  input
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
+import { escapeHtml, serializeForScript } from "./html";
 
 export const renderDashboardPage = (input: {
   adminToken: string;
@@ -555,9 +549,15 @@ export const renderDashboardPage = (input: {
     </main>
 
     <script>
-      const adminToken = ${JSON.stringify(input.adminToken)};
-      const refreshSeconds = ${JSON.stringify(input.refreshSeconds)};
-      const logsLimit = ${JSON.stringify(input.logsLimit)};
+      const adminToken = ${serializeForScript(input.adminToken)};
+      const refreshSeconds = ${serializeForScript(input.refreshSeconds)};
+      const logsLimit = ${serializeForScript(input.logsLimit)};
+      const authHeaders = () => ({ Authorization: "Bearer " + adminToken });
+      const formatTimestamp = (value) => {
+        if (!value) return "-";
+        const parsed = new Date(value);
+        return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString("zh-CN", { hour12: false });
+      };
 
       const heroPill = document.getElementById("hero-pill");
       const botStatusValue = document.getElementById("bot-status-value");
@@ -638,13 +638,14 @@ export const renderDashboardPage = (input: {
       const loadBotStatus = async () => {
         setHeroPill("正在刷新 bot 状态...", "info");
         try {
-          const response = await fetch("/admin/bot/status?token=" + encodeURIComponent(adminToken));
+          const response = await fetch("/admin/bot/status", { headers: authHeaders() });
           const payload = await response.json();
           if (!response.ok) throw new Error(payload.message || "无法读取状态");
           const data = payload.data;
           botStatusValue.textContent = data.status || "-";
           botIdValue.textContent = data.botId || "-";
-          botUpdatedValue.textContent = data.updatedAt || "-";
+          botUpdatedValue.textContent = formatTimestamp(data.updatedAt);
+          botUpdatedValue.title = data.updatedAt || "";
           const hint = statusHint(data.status, data.lastError);
           setHeroPill("当前状态：" + data.status, hint.tone === "warning" ? "info" : hint.tone);
           setBanner(hint.title, hint.text, hint.tone);
@@ -657,7 +658,8 @@ export const renderDashboardPage = (input: {
       const loadRecentLogs = async () => {
         try {
           const response = await fetch(
-            "/admin/deliveries?token=" + encodeURIComponent(adminToken) + "&limit=" + encodeURIComponent(String(logsLimit))
+            "/admin/deliveries?limit=" + encodeURIComponent(String(logsLimit)),
+            { headers: authHeaders() }
           );
           const payload = await response.json();
           if (!response.ok) throw new Error(payload.message || "未知错误");
@@ -670,7 +672,7 @@ export const renderDashboardPage = (input: {
             .map((item) => {
               const preview = item.text.length > 90 ? item.text.slice(0, 90) + "..." : item.text;
               return '<tr>'
-                + '<td><div>' + escapeHtml(item.createdAt) + '</div><div class="tiny"><code>' + escapeHtml(item.deliveryId) + '</code></div></td>'
+                + '<td><div title="' + escapeHtml(item.createdAt) + '">' + escapeHtml(formatTimestamp(item.createdAt)) + '</div><div class="tiny"><code>' + escapeHtml(item.deliveryId) + '</code></div></td>'
                 + '<td><span class="badge ' + badgeClass(item.status) + '">' + escapeHtml(item.status) + '</span></td>'
                 + '<td>' + escapeHtml(item.source) + '</td>'
                 + '<td>' + escapeHtml(preview) + '</td>'
@@ -690,8 +692,9 @@ export const renderDashboardPage = (input: {
         activateBtn.textContent = "正在激活...";
         setHeroPill("正在激活 bot...", "info");
         try {
-          const response = await fetch("/admin/bot/activate?token=" + encodeURIComponent(adminToken), {
-            method: "POST"
+          const response = await fetch("/admin/bot/activate", {
+            method: "POST",
+            headers: authHeaders()
           });
           const payload = await response.json();
           if (!response.ok) throw new Error(payload.message || "未知错误");

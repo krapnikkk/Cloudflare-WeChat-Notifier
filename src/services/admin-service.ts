@@ -144,22 +144,12 @@ export class DefaultAdminService {
   }
 
   public async getBotStatus(): Promise<BotStatusView> {
-    const bot = await this.botRepository.getCurrent();
-    if (!bot) {
-      return {
-        status: "not_logged_in",
-        botId: null,
-        updatedAt: null,
-        lastError: null
-      };
-    }
+    return this.botRepository.getStatusView();
+  }
 
-    return {
-      status: bot.status,
-      botId: bot.botId,
-      updatedAt: bot.updatedAt,
-      lastError: bot.lastError
-    };
+  public async cleanupExpiredLoginSessions(olderThanHours = 24): Promise<number> {
+    const cutoff = new Date(Date.now() - olderThanHours * 60 * 60 * 1000).toISOString();
+    return this.loginSessionRepository.deleteExpiredBefore(cutoff);
   }
 }
 

@@ -1,9 +1,13 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import * as QRCode from "qrcode";
+import type { CloudflareBindings } from "./bindings";
+import { createAppContext } from "./container";
 import type { AppContext, DeliveryListQuery, DeliveryStatus } from "./contracts";
+import { timingSafeEqualText } from "./lib/crypto";
 import { renderDashboardPage } from "./lib/dashboard-page";
 import { AppError, isAppError, isIlinkApiError, toErrorDetails, toErrorMessage } from "./lib/errors";
 import { renderDeliveryLogPage } from "./lib/delivery-log-page";
+import { ADMIN_HTML_HEADERS } from "./lib/html";
 import { getQrcodeRenderContent } from "./lib/ilink-qrcode";
 import { renderQrcodeLoginPage } from "./lib/qrcode-page";
 import { parseJsonBody, validateIncomingMessage, validateSource } from "./lib/validation";
@@ -151,11 +155,26 @@ const parseBatchDeliveryIds = async (request: Request): Promise<string[]> => {
   return deliveryIds;
 };
 
-export const createApp = (context: AppContext): Hono => {
-  const app = new Hono();
-
+const registerAppRoutes = <E extends { Bindings?: CloudflareBindings; Variables?: { appContext?: AppContext } }>(
+  app: Hono<E>,
+  resolveContext: (c: Context<E>) => AppContext
+): void => {
   app.onError((error, c) => {
+    const pathname = new URL(c.req.url).pathname;
+
     if (isAppError(error)) {
+      if (error.status >= 500) {
+        console.error("[http] app_error", {
+          component: "http-app",
+          event: "app_error",
+          method: c.req.method,
+          path: pathname,
+          status: error.status,
+          code: error.code,
+          message: error.message
+        });
+      }
+
       return new Response(
         JSON.stringify({
           code: error.status,
@@ -174,6 +193,16 @@ export const createApp = (context: AppContext): Hono => {
 
     if (isIlinkApiError(error)) {
       const status = error.category === "retryable" ? 502 : 500;
+      console.error("[http] upstream_error", {
+        component: "http-app",
+        event: "upstream_error",
+        method: c.req.method,
+        path: pathname,
+        status,
+        message: error.message,
+        details: toErrorDetails(error)
+      });
+
       return new Response(
         JSON.stringify({
           code: status,
@@ -190,12 +219,21 @@ export const createApp = (context: AppContext): Hono => {
       );
     }
 
+    console.error("[http] internal_error", {
+      component: "http-app",
+      event: "internal_error",
+      method: c.req.method,
+      path: pathname,
+      message: toErrorMessage(error),
+      details: toErrorDetails(error)
+    });
+
     return new Response(
       JSON.stringify({
         code: 500,
         error: "internal_error",
-        message: toErrorMessage(error),
-        details: toErrorDetails(error)
+        message: "服务内部错误，请稍后重试。",
+        details: null
       }),
       {
         status: 500,
@@ -223,8 +261,9 @@ export const createApp = (context: AppContext): Hono => {
   );
 
   app.use("/admin/*", async (c, next) => {
+    const context = resolveContext(c);
     const token = extractAdminToken(c.req.raw);
-    if (token !== context.config.adminToken) {
+    if (!(await timingSafeEqualText(token, context.config.adminToken))) {
       throw new AppError(401, "unauthorized", "缺少有效的 ADMIN_TOKEN。");
     }
 
@@ -232,8 +271,9 @@ export const createApp = (context: AppContext): Hono => {
   });
 
   app.use("/api/*", async (c, next) => {
+    const context = resolveContext(c);
     const token = extractBearerToken(c.req.header("Authorization") ?? null);
-    if (token !== context.config.adminToken) {
+    if (!(await timingSafeEqualText(token, context.config.adminToken))) {
       throw new AppError(401, "unauthorized", "缺少有效的 ADMIN_TOKEN。");
     }
 
@@ -241,8 +281,9 @@ export const createApp = (context: AppContext): Hono => {
   });
 
   app.use("/webhook/*", async (c, next) => {
+    const context = resolveContext(c);
     const token = c.req.header("X-Webhook-Token") ?? "";
-    if (token !== context.config.webhookSharedToken) {
+    if (!(await timingSafeEqualText(token, context.config.webhookSharedToken))) {
       throw new AppError(401, "unauthorized", "缺少有效的 X-Webhook-Token。");
     }
 
@@ -250,11 +291,16 @@ export const createApp = (context: AppContext): Hono => {
   });
 
   app.get("/healthz", async (c) => {
+    const context = resolveContext(c);
     const data = await context.services.health.probe();
-    return c.json({
-      code: 200,
-      data
-    });
+    const status = data.database === "ok" ? 200 : 503;
+    return c.json(
+      {
+        code: status,
+        data
+      },
+      status
+    );
   });
 
   app.get("/admin/dashboard", async (c) => {
@@ -280,15 +326,13 @@ export const createApp = (context: AppContext): Hono => {
         logsLimit
       }),
       {
-        headers: {
-          "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": "no-store"
-        }
+        headers: ADMIN_HTML_HEADERS
       }
     );
   });
 
   app.post("/admin/bot/login/qrcode", async (c) => {
+    const context = resolveContext(c);
     const data = await context.services.admin.createLoginQrcode();
     return c.json(
       {
@@ -300,6 +344,7 @@ export const createApp = (context: AppContext): Hono => {
   });
 
   app.get("/admin/bot/login/qrcode/page", async (c) => {
+    const context = resolveContext(c);
     const token = c.req.query("token")?.trim();
     if (!token) {
       throw new AppError(400, "missing_page_token", "二维码页面需要通过 ?token=ADMIN_TOKEN 打开。");
@@ -325,15 +370,13 @@ export const createApp = (context: AppContext): Hono => {
         adminToken: token
       }),
       {
-        headers: {
-          "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": "no-store"
-        }
+        headers: ADMIN_HTML_HEADERS
       }
     );
   });
 
   app.get("/admin/bot/login/status/:sessionId", async (c) => {
+    const context = resolveContext(c);
     const data = await context.services.admin.getLoginStatus(c.req.param("sessionId"));
     return c.json({
       code: 200,
@@ -342,6 +385,7 @@ export const createApp = (context: AppContext): Hono => {
   });
 
   app.post("/admin/bot/activate", async (c) => {
+    const context = resolveContext(c);
     const data = await context.services.admin.activateBot();
     return c.json({
       code: 200,
@@ -350,6 +394,7 @@ export const createApp = (context: AppContext): Hono => {
   });
 
   app.get("/admin/bot/status", async (c) => {
+    const context = resolveContext(c);
     const data = await context.services.admin.getBotStatus();
     return c.json({
       code: 200,
@@ -358,6 +403,7 @@ export const createApp = (context: AppContext): Hono => {
   });
 
   app.get("/admin/deliveries", async (c) => {
+    const context = resolveContext(c);
     const data = await context.services.delivery.listDeliveries(parseDeliveryListQuery(c.req.raw));
     return c.json({
       code: 200,
@@ -382,39 +428,49 @@ export const createApp = (context: AppContext): Hono => {
         initialRefreshSeconds: parseRefreshSeconds(c.req.raw, 5)
       }),
       {
-        headers: {
-          "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": "no-store"
-        }
+        headers: ADMIN_HTML_HEADERS
       }
     );
   });
 
   app.post("/admin/deliveries/replay-ret2", async (c) => {
+    const context = resolveContext(c);
     const data = await context.services.delivery.replayFailedRetMinusTwo(parseReplayQuery(c.req.raw));
-    return c.json({
-      code: 202,
-      data
-    }, 202);
+    return c.json(
+      {
+        code: 202,
+        data
+      },
+      202
+    );
   });
 
   app.post("/admin/deliveries/compensate-queued", async (c) => {
+    const context = resolveContext(c);
     const data = await context.services.delivery.compensateStaleQueued(parseQueuedCompensationQuery(c.req.raw));
-    return c.json({
-      code: 202,
-      data
-    }, 202);
+    return c.json(
+      {
+        code: 202,
+        data
+      },
+      202
+    );
   });
 
   app.post("/admin/deliveries/batch/replay", async (c) => {
+    const context = resolveContext(c);
     const data = await context.services.delivery.replayDeliveries(await parseBatchDeliveryIds(c.req.raw));
-    return c.json({
-      code: 202,
-      data
-    }, 202);
+    return c.json(
+      {
+        code: 202,
+        data
+      },
+      202
+    );
   });
 
   app.post("/admin/deliveries/batch/delete", async (c) => {
+    const context = resolveContext(c);
     const data = await context.services.delivery.deleteCompletedDeliveries(await parseBatchDeliveryIds(c.req.raw));
     return c.json({
       code: 200,
@@ -423,14 +479,19 @@ export const createApp = (context: AppContext): Hono => {
   });
 
   app.post("/admin/deliveries/:deliveryId/replay", async (c) => {
+    const context = resolveContext(c);
     const data = await context.services.delivery.replayDelivery(c.req.param("deliveryId"));
-    return c.json({
-      code: 202,
-      data
-    }, 202);
+    return c.json(
+      {
+        code: 202,
+        data
+      },
+      202
+    );
   });
 
   app.get("/admin/deliveries/:deliveryId", async (c) => {
+    const context = resolveContext(c);
     const data = await context.services.delivery.getDelivery(c.req.param("deliveryId"));
     if (!data) {
       throw new AppError(404, "delivery_not_found", "未找到对应的投递记录。");
@@ -443,6 +504,7 @@ export const createApp = (context: AppContext): Hono => {
   });
 
   app.post("/api/send", async (c) => {
+    const context = resolveContext(c);
     const input = validateIncomingMessage(await parseJsonBody(c.req.raw));
     const data = await context.services.delivery.enqueueDelivery("admin", input);
     return c.json(
@@ -455,6 +517,7 @@ export const createApp = (context: AppContext): Hono => {
   });
 
   app.post("/webhook/:source", async (c) => {
+    const context = resolveContext(c);
     const source = validateSource(c.req.param("source"));
     const input = validateIncomingMessage(await parseJsonBody(c.req.raw));
     const data = await context.services.delivery.enqueueDelivery(source, input);
@@ -466,6 +529,20 @@ export const createApp = (context: AppContext): Hono => {
       202
     );
   });
+};
 
+export const createApp = (context: AppContext): Hono => {
+  const app = new Hono();
+  registerAppRoutes(app, () => context);
+  return app;
+};
+
+export const createWorkerApp = (): Hono<{ Bindings: CloudflareBindings; Variables: { appContext: AppContext } }> => {
+  const app = new Hono<{ Bindings: CloudflareBindings; Variables: { appContext: AppContext } }>();
+  app.use("*", async (c, next) => {
+    c.set("appContext", createAppContext(c.env));
+    await next();
+  });
+  registerAppRoutes(app, (c) => c.get("appContext"));
   return app;
 };

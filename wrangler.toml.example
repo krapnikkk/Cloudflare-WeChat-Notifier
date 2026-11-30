@@ -11,6 +11,17 @@ KEEPALIVE_TEXT = "【保活提醒】请和微信 ClawBot 进行一次交互，�
 [triggers]
 crons = ["*/15 * * * *"]
 
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.1
+
 [[d1_databases]]
 binding = "DB"
 database_name = "ilink-cloudflare"

@@ -1,5 +1,5 @@
-import type { BotState } from "../contracts";
-import { decryptText, encryptText } from "../lib/crypto";
+import type { BotState, BotStatusView } from "../contracts";
+import { decryptText, encryptText, importAesKey } from "../lib/crypto";
 import { nowIso } from "../lib/time";
 
 interface BotStateRow {
@@ -13,11 +13,59 @@ interface BotStateRow {
   updated_at: string;
 }
 
+interface BotStatusRow {
+  bot_id: string;
+  status: BotState["status"];
+  last_error: string | null;
+  updated_at: string;
+}
+
 export class BotStateRepository {
+  private keyPromise: Promise<CryptoKey> | null = null;
+
   public constructor(
     private readonly db: D1Database,
     private readonly encryptionSecret: string
   ) {}
+
+  private getKey(): Promise<CryptoKey> {
+    if (!this.keyPromise) {
+      this.keyPromise = importAesKey(this.encryptionSecret);
+    }
+    return this.keyPromise;
+  }
+
+  public async getStatusView(): Promise<BotStatusView> {
+    const row = await this.db
+      .prepare(
+        `
+          SELECT
+            bot_id,
+            status,
+            last_error,
+            updated_at
+          FROM bot_state
+          WHERE singleton_key = 1
+        `
+      )
+      .first<BotStatusRow>();
+
+    if (!row) {
+      return {
+        status: "not_logged_in",
+        botId: null,
+        updatedAt: null,
+        lastError: null
+      };
+    }
+
+    return {
+      status: row.status,
+      botId: row.bot_id,
+      updatedAt: row.updated_at,
+      lastError: row.last_error
+    };
+  }
 
   public async getCurrent(): Promise<BotState | null> {
     const row = await this.db
@@ -42,12 +90,20 @@ export class BotStateRepository {
       return null;
     }
 
+    const key = await this.getKey();
+    const [botToken, ilinkUserId, contextToken, getUpdatesBuf] = await Promise.all([
+      decryptText(key, row.bot_token_ciphertext),
+      decryptText(key, row.ilink_user_id_ciphertext),
+      decryptText(key, row.context_token_ciphertext),
+      decryptText(key, row.get_updates_buf_ciphertext)
+    ]);
+
     return {
       botId: row.bot_id,
-      botToken: (await decryptText(this.encryptionSecret, row.bot_token_ciphertext)) ?? "",
-      ilinkUserId: (await decryptText(this.encryptionSecret, row.ilink_user_id_ciphertext)) ?? "",
-      contextToken: await decryptText(this.encryptionSecret, row.context_token_ciphertext),
-      getUpdatesBuf: await decryptText(this.encryptionSecret, row.get_updates_buf_ciphertext),
+      botToken: botToken ?? "",
+      ilinkUserId: ilinkUserId ?? "",
+      contextToken,
+      getUpdatesBuf,
       status: row.status,
       lastError: row.last_error,
       updatedAt: row.updated_at
@@ -77,52 +133,68 @@ export class BotStateRepository {
     status: Extract<BotState["status"], "needs_activation" | "ready">;
     lastError: string | null;
   }): Promise<void> {
-    const current = await this.getCurrent();
-    if (!current) {
-      return;
-    }
+    const key = await this.getKey();
+    const [contextTokenCiphertext, getUpdatesBufCiphertext] = await Promise.all([
+      encryptText(key, input.contextToken),
+      encryptText(key, input.getUpdatesBuf)
+    ]);
 
-    await this.upsert({
-      ...current,
-      contextToken: input.contextToken,
-      getUpdatesBuf: input.getUpdatesBuf,
-      status: input.status,
-      lastError: input.lastError,
-      updatedAt: nowIso()
-    });
+    await this.db
+      .prepare(
+        `
+          UPDATE bot_state
+          SET
+            context_token_ciphertext = ?,
+            get_updates_buf_ciphertext = ?,
+            status = ?,
+            last_error = ?,
+            updated_at = ?
+          WHERE singleton_key = 1
+        `
+      )
+      .bind(contextTokenCiphertext, getUpdatesBufCiphertext, input.status, input.lastError, nowIso())
+      .run();
   }
 
   public async updateStatus(
     status: Extract<BotState["status"], "needs_activation" | "needs_login" | "error" | "ready">,
     lastError: string | null
   ): Promise<void> {
-    const current = await this.getCurrent();
-    if (!current) {
-      return;
-    }
-
-    await this.upsert({
-      ...current,
-      status,
-      lastError,
-      updatedAt: nowIso()
-    });
+    await this.db
+      .prepare(
+        `
+          UPDATE bot_state
+          SET status = ?, last_error = ?, updated_at = ?
+          WHERE singleton_key = 1
+        `
+      )
+      .bind(status, lastError, nowIso())
+      .run();
   }
 
   public async setLastError(lastError: string | null): Promise<void> {
-    const current = await this.getCurrent();
-    if (!current) {
-      return;
-    }
-
-    await this.upsert({
-      ...current,
-      lastError,
-      updatedAt: nowIso()
-    });
+    await this.db
+      .prepare(
+        `
+          UPDATE bot_state
+          SET last_error = ?, updated_at = ?
+          WHERE singleton_key = 1
+        `
+      )
+      .bind(lastError, nowIso())
+      .run();
   }
 
   private async upsert(state: BotState): Promise<void> {
+    const key = await this.getKey();
+    const [botTokenCiphertext, ilinkUserIdCiphertext, contextTokenCiphertext, getUpdatesBufCiphertext] =
+      await Promise.all([
+        encryptText(key, state.botToken),
+        encryptText(key, state.ilinkUserId),
+        encryptText(key, state.contextToken),
+        encryptText(key, state.getUpdatesBuf)
+      ]);
+
     await this.db
       .prepare(
         `
@@ -151,10 +223,10 @@ export class BotStateRepository {
       .bind(
         1,
         state.botId,
-        await encryptText(this.encryptionSecret, state.botToken),
-        await encryptText(this.encryptionSecret, state.ilinkUserId),
-        await encryptText(this.encryptionSecret, state.contextToken),
-        await encryptText(this.encryptionSecret, state.getUpdatesBuf),
+        botTokenCiphertext,
+        ilinkUserIdCiphertext,
+        contextTokenCiphertext,
+        getUpdatesBufCiphertext,
         state.status,
         state.lastError,
         state.updatedAt
