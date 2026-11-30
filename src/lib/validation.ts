@@ -92,3 +92,21 @@ export const validateIncomingMessage = (input: unknown): IncomingMessagePayload 
     meta: meta as Record<string, unknown> | undefined
   };
 };
+
+export const validateVerifyCode = (input: unknown): string => {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new AppError(400, "invalid_verify_code", "请求体必须是包含 verifyCode 的对象。");
+  }
+
+  const rawCode = (input as Record<string, unknown>).verifyCode;
+  if (typeof rawCode !== "string") {
+    throw new AppError(400, "invalid_verify_code", "verifyCode 必须是非空字符串。");
+  }
+
+  const verifyCode = rawCode.trim();
+  if (!/^[A-Za-z0-9-]{1,32}$/.test(verifyCode)) {
+    throw new AppError(400, "invalid_verify_code", "verifyCode 必须是 1-32 位数字或字母。");
+  }
+
+  return verifyCode;
+};

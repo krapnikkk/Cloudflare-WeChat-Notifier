@@ -13,6 +13,7 @@ const createServices = (outcome: "ack" | "retry", options?: {
     admin: {
       createLoginQrcode: vi.fn(),
       getLoginStatus: vi.fn(),
+      verifyLoginCode: vi.fn(),
       activateBot: vi.fn(),
       getBotStatus: vi.fn()
     },

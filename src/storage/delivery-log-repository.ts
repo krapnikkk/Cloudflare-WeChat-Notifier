@@ -14,6 +14,7 @@ interface DeliveryLogRow {
   attempts: number;
   error: string | null;
   response_code: number | null;
+  upstream_message_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -79,9 +80,10 @@ export class DeliveryLogRepository {
               attempts,
               error,
               response_code,
+              upstream_message_id,
               created_at,
               updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 0, NULL, NULL, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 0, NULL, NULL, NULL, ?, ?)
           `
         )
         .bind(
@@ -139,6 +141,7 @@ export class DeliveryLogRepository {
             attempts,
             error,
             response_code,
+            upstream_message_id,
             created_at,
             updated_at
           FROM delivery_log
@@ -172,6 +175,7 @@ export class DeliveryLogRepository {
             attempts,
             error,
             response_code,
+            upstream_message_id,
             created_at,
             updated_at
           FROM delivery_log
@@ -200,6 +204,7 @@ export class DeliveryLogRepository {
             attempts,
             error,
             response_code,
+            upstream_message_id,
             created_at,
             updated_at
           FROM delivery_log
@@ -231,6 +236,7 @@ export class DeliveryLogRepository {
             attempts,
             error,
             response_code,
+            upstream_message_id,
             created_at,
             updated_at
           FROM delivery_log
@@ -308,6 +314,7 @@ export class DeliveryLogRepository {
             attempts,
             error,
             response_code,
+            upstream_message_id,
             created_at,
             updated_at
           FROM delivery_log
@@ -350,6 +357,7 @@ export class DeliveryLogRepository {
             attempts,
             error,
             response_code,
+            upstream_message_id,
             created_at,
             updated_at
           FROM delivery_log
@@ -368,8 +376,22 @@ export class DeliveryLogRepository {
     await this.update(deliveryId, "retrying", attempts, error, responseCode);
   }
 
-  public async markDelivered(deliveryId: string, attempts: number, responseCode: number | null): Promise<void> {
-    await this.update(deliveryId, "delivered", attempts, null, responseCode);
+  public async markDelivered(
+    deliveryId: string,
+    attempts: number,
+    responseCode: number | null,
+    upstreamMessageId: string | null = null
+  ): Promise<void> {
+    await this.db
+      .prepare(
+        `
+          UPDATE delivery_log
+          SET status = 'delivered', attempts = ?, error = NULL, response_code = ?, upstream_message_id = ?, updated_at = ?
+          WHERE delivery_id = ?
+        `
+      )
+      .bind(attempts, responseCode, upstreamMessageId, nowIso(), deliveryId)
+      .run();
   }
 
   public async markFailed(deliveryId: string, attempts: number, error: string, responseCode: number | null): Promise<void> {
@@ -377,7 +399,16 @@ export class DeliveryLogRepository {
   }
 
   public async markQueuedForReplay(deliveryId: string): Promise<void> {
-    await this.update(deliveryId, "queued", 0, null, null);
+    await this.db
+      .prepare(
+        `
+          UPDATE delivery_log
+          SET status = 'queued', attempts = 0, error = NULL, response_code = NULL, upstream_message_id = NULL, updated_at = ?
+          WHERE delivery_id = ?
+        `
+      )
+      .bind(nowIso(), deliveryId)
+      .run();
   }
 
   public async markQueuedForReplayIfFailed(deliveryId: string): Promise<boolean> {
@@ -385,7 +416,7 @@ export class DeliveryLogRepository {
       .prepare(
         `
           UPDATE delivery_log
-          SET status = 'queued', attempts = 0, error = NULL, response_code = NULL, updated_at = ?
+          SET status = 'queued', attempts = 0, error = NULL, response_code = NULL, upstream_message_id = NULL, updated_at = ?
           WHERE delivery_id = ? AND status = 'failed'
         `
       )
@@ -400,7 +431,7 @@ export class DeliveryLogRepository {
       .prepare(
         `
           UPDATE delivery_log
-          SET status = 'queued', attempts = 0, error = NULL, response_code = NULL, updated_at = ?
+          SET status = 'queued', attempts = 0, error = NULL, response_code = NULL, upstream_message_id = NULL, updated_at = ?
           WHERE delivery_id = ? AND status = 'queued' AND attempts = 0 AND updated_at <= ?
         `
       )
@@ -426,6 +457,7 @@ export class DeliveryLogRepository {
             attempts,
             error,
             response_code,
+            upstream_message_id,
             created_at,
             updated_at
           FROM delivery_log
@@ -470,6 +502,7 @@ export class DeliveryLogRepository {
       attempts: row.attempts,
       error: row.error,
       responseCode: row.response_code,
+      upstreamMessageId: row.upstream_message_id ?? null,
       createdAt: row.created_at,
       updatedAt: row.updated_at
     };

@@ -19,7 +19,7 @@ const requireBinding = (value: string | undefined, name: string): string => {
   return value;
 };
 
-const parseBoolean = (value: string | undefined, fallback: boolean): boolean => {
+const parseBoolean = (value: string | undefined, fallback: boolean, envName = "KEEPALIVE_ENABLED"): boolean => {
   if (value === undefined || value.trim() === "") {
     return fallback;
   }
@@ -32,7 +32,7 @@ const parseBoolean = (value: string | undefined, fallback: boolean): boolean => 
     return false;
   }
 
-  throw new AppError(500, "invalid_binding", "KEEPALIVE_ENABLED 必须是 true/false。");
+  throw new AppError(500, "invalid_binding", `${envName} 必须是 true/false。`);
 };
 
 const parseIntervalHours = (value: string | undefined): number => {
@@ -57,22 +57,28 @@ export const createAppContext = (env: CloudflareBindings): AppContext => {
   const loginSessionRepository = new LoginSessionRepository(env.DB);
   const deliveryLogRepository = new DeliveryLogRepository(env.DB);
   const ilinkClient = new IlinkClient({
-    baseUrl: env.ILINK_BASE_URL
+    baseUrl: env.ILINK_BASE_URL,
+    channelVersion: env.ILINK_CHANNEL_VERSION,
+    botAgent: env.ILINK_BOT_AGENT,
+    routeTag: env.ILINK_ROUTE_TAG
   });
+  const defaultVerifyPin = parseBoolean(env.ILINK_VERIFY_PIN, false, "ILINK_VERIFY_PIN");
 
   return {
     config: {
       adminToken,
       webhookSharedToken,
       keepalive: {
-        enabled: parseBoolean(env.KEEPALIVE_ENABLED, true),
+        enabled: parseBoolean(env.KEEPALIVE_ENABLED, true, "KEEPALIVE_ENABLED"),
         source: "keepalive",
         intervalHours: parseIntervalHours(env.KEEPALIVE_INTERVAL_HOURS),
         text: env.KEEPALIVE_TEXT?.trim() || DEFAULT_KEEPALIVE_TEXT
       }
     },
     services: {
-      admin: new DefaultAdminService(ilinkClient, botRepository, loginSessionRepository),
+      admin: new DefaultAdminService(ilinkClient, botRepository, loginSessionRepository, {
+        defaultVerifyPin
+      }),
       delivery: new DefaultDeliveryService(env.NOTIFICATION_QUEUE, deliveryLogRepository, botRepository, ilinkClient),
       health: new DefaultHealthService(env.DB, env.NOTIFICATION_QUEUE, botRepository)
     }

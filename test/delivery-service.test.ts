@@ -213,7 +213,7 @@ describe("delivery processing, compensation, and keepalive", () => {
       setLastError: vi.fn().mockResolvedValue(undefined)
     } as unknown as BotStateRepository;
     const ilinkClient = {
-      sendMessage: vi.fn().mockResolvedValue(undefined)
+      sendMessage: vi.fn().mockResolvedValue({ messageId: "9007199254740993123" })
     } as unknown as IlinkClient;
     const service = new DefaultDeliveryService(
       {} as Queue<{ deliveryId: string }>,
@@ -227,7 +227,48 @@ describe("delivery processing, compensation, and keepalive", () => {
       deliveryStatus: "delivered"
     });
     expect(botRepository.setLastError).not.toHaveBeenCalled();
-    expect(repository.markDelivered).toHaveBeenCalledWith("delivery-1", 1, 200);
+    expect(repository.markDelivered).toHaveBeenCalledWith("delivery-1", 1, 200, "9007199254740993123");
+  });
+
+  it("transitions bot to needs_login when sendMessage fails with -14 unauthorized error", async () => {
+    const repository = {
+      getById: vi.fn().mockResolvedValue(baseDelivery),
+      markFailed: vi.fn().mockResolvedValue(undefined)
+    } as unknown as DeliveryLogRepository;
+    const botRepository = {
+      getCurrent: vi.fn().mockResolvedValue(readyBot),
+      updateStatus: vi.fn().mockResolvedValue(undefined)
+    } as unknown as BotStateRepository;
+    const ilinkClient = {
+      sendMessage: vi.fn().mockRejectedValue(
+        new IlinkApiError("iLink ret=0 errcode=-14 (bot token expired)", {
+          category: "unauthorized",
+          httpStatus: 200,
+          errcode: -14
+        })
+      )
+    } as unknown as IlinkClient;
+    const service = new DefaultDeliveryService(
+      {} as Queue<{ deliveryId: string }>,
+      repository,
+      botRepository,
+      ilinkClient
+    );
+
+    await expect(service.processQueuedDelivery("delivery-1", 1)).resolves.toMatchObject({
+      outcome: "ack",
+      deliveryStatus: "failed"
+    });
+    expect(botRepository.updateStatus).toHaveBeenCalledWith(
+      "needs_login",
+      "iLink ret=0 errcode=-14 (bot token expired)"
+    );
+    expect(repository.markFailed).toHaveBeenCalledWith(
+      "delivery-1",
+      1,
+      "iLink ret=0 errcode=-14 (bot token expired)",
+      200
+    );
   });
 
   it("transitions bot to needs_activation on context errors and retries on retryable errors", async () => {

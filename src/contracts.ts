@@ -1,11 +1,19 @@
 export type BotStatus = "not_logged_in" | "logged_in" | "needs_activation" | "ready" | "needs_login" | "error";
-export type LoginSessionStatus = "wait" | "scanned" | "confirmed" | "expired";
+export type LoginSessionStatus =
+  | "wait"
+  | "scanned"
+  | "need_verifycode"
+  | "verify_code_blocked"
+  | "binded_redirect"
+  | "confirmed"
+  | "expired";
 export type DeliveryStatus = "queued" | "retrying" | "delivered" | "failed";
 
 export interface BotState {
   botId: string;
   botToken: string;
   ilinkUserId: string;
+  baseUrl?: string | null;
   contextToken: string | null;
   getUpdatesBuf: string | null;
   status: Exclude<BotStatus, "not_logged_in">;
@@ -16,6 +24,7 @@ export interface BotState {
 export interface BotStatusView {
   status: BotStatus;
   botId: string | null;
+  baseUrl?: string | null;
   updatedAt: string | null;
   lastError: string | null;
 }
@@ -25,6 +34,7 @@ export interface LoginSession {
   qrcodeToken: string;
   qrcodeImgContent: string;
   status: LoginSessionStatus;
+  pollingBaseUrl?: string | null;
   expiresAt: string;
   botId: string | null;
   createdAt: string;
@@ -43,6 +53,7 @@ export interface DeliveryLog {
   attempts: number;
   error: string | null;
   responseCode: number | null;
+  upstreamMessageId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -70,6 +81,10 @@ export interface LoginStatusResponse {
   status: LoginSessionStatus;
   botId: string | null;
   expiresAt: string;
+  alreadyConnected?: boolean;
+  verifyCodeRequired?: boolean;
+  verifyCodeError?: boolean;
+  message?: string;
 }
 
 export interface ActivateBotResponse {
@@ -165,8 +180,9 @@ export interface HealthResponse {
 }
 
 export interface AdminService {
-  createLoginQrcode(): Promise<LoginQrcodeResponse>;
+  createLoginQrcode(options?: { verifyPin?: boolean }): Promise<LoginQrcodeResponse>;
   getLoginStatus(sessionId: string): Promise<LoginStatusResponse>;
+  verifyLoginCode(sessionId: string, verifyCode: string): Promise<LoginStatusResponse>;
   activateBot(): Promise<ActivateBotResponse>;
   getBotStatus(): Promise<BotStatusView>;
   cleanupExpiredLoginSessions?(olderThanHours?: number): Promise<number>;

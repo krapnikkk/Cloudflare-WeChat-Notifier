@@ -5,6 +5,7 @@ interface LoginSessionRow {
   qrcode_token: string;
   qrcode_img_content: string;
   status: LoginSessionStatus;
+  polling_base_url: string | null;
   expires_at: string;
   bot_id: string | null;
   created_at: string;
@@ -23,11 +24,12 @@ export class LoginSessionRepository {
             qrcode_token,
             qrcode_img_content,
             status,
+            polling_base_url,
             expires_at,
             bot_id,
             created_at,
             updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         `
       )
       .bind(
@@ -35,6 +37,7 @@ export class LoginSessionRepository {
         session.qrcodeToken,
         session.qrcodeImgContent,
         session.status,
+        session.pollingBaseUrl ?? null,
         session.expiresAt,
         session.botId,
         session.createdAt,
@@ -52,6 +55,7 @@ export class LoginSessionRepository {
             qrcode_token,
             qrcode_img_content,
             status,
+            polling_base_url,
             expires_at,
             bot_id,
             created_at,
@@ -72,6 +76,7 @@ export class LoginSessionRepository {
       qrcodeToken: row.qrcode_token,
       qrcodeImgContent: row.qrcode_img_content,
       status: row.status,
+      pollingBaseUrl: row.polling_base_url ?? null,
       expiresAt: row.expires_at,
       botId: row.bot_id,
       createdAt: row.created_at,
@@ -79,7 +84,27 @@ export class LoginSessionRepository {
     };
   }
 
-  public async updateStatus(sessionId: string, status: LoginSessionStatus, updatedAt: string, botId: string | null): Promise<void> {
+  public async updateStatus(
+    sessionId: string,
+    status: LoginSessionStatus,
+    updatedAt: string,
+    botId: string | null,
+    pollingBaseUrl?: string | null
+  ): Promise<void> {
+    if (pollingBaseUrl !== undefined) {
+      await this.db
+        .prepare(
+          `
+            UPDATE login_session
+            SET status = ?, bot_id = ?, polling_base_url = ?, updated_at = ?
+            WHERE session_id = ?
+          `
+        )
+        .bind(status, botId, pollingBaseUrl, updatedAt, sessionId)
+        .run();
+      return;
+    }
+
     await this.db
       .prepare(
         `

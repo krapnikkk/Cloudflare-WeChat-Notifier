@@ -17,6 +17,7 @@ const createContext = (): AppContext => ({
     admin: {
       createLoginQrcode: vi.fn(),
       getLoginStatus: vi.fn(),
+      verifyLoginCode: vi.fn(),
       activateBot: vi.fn(),
       getBotStatus: vi.fn(),
       cleanupExpiredLoginSessions: vi.fn().mockResolvedValue(3)

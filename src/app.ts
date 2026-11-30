@@ -10,7 +10,7 @@ import { renderDeliveryLogPage } from "./lib/delivery-log-page";
 import { ADMIN_HTML_HEADERS } from "./lib/html";
 import { getQrcodeRenderContent } from "./lib/ilink-qrcode";
 import { renderQrcodeLoginPage } from "./lib/qrcode-page";
-import { parseJsonBody, validateIncomingMessage, validateSource } from "./lib/validation";
+import { parseJsonBody, validateIncomingMessage, validateSource, validateVerifyCode } from "./lib/validation";
 
 const extractBearerToken = (authorizationHeader: string | null): string | null => {
   if (!authorizationHeader || !authorizationHeader.startsWith("Bearer ")) {
@@ -129,6 +129,20 @@ const parseQueuedCompensationQuery = (request: Request): { limit: number; olderT
     ...replayQuery,
     olderThanMinutes
   };
+};
+
+const parseOptionalVerifyPin = (request: Request): boolean | undefined => {
+  const raw = new URL(request.url).searchParams.get("verifyPin")?.trim().toLowerCase();
+  if (!raw) {
+    return undefined;
+  }
+  if (raw === "1" || raw === "true") {
+    return true;
+  }
+  if (raw === "0" || raw === "false") {
+    return false;
+  }
+  throw new AppError(400, "invalid_verify_pin", "verifyPin 必须是 true/false 或 1/0。");
 };
 
 const parseBatchDeliveryIds = async (request: Request): Promise<string[]> => {
@@ -333,7 +347,8 @@ const registerAppRoutes = <E extends { Bindings?: CloudflareBindings; Variables?
 
   app.post("/admin/bot/login/qrcode", async (c) => {
     const context = resolveContext(c);
-    const data = await context.services.admin.createLoginQrcode();
+    const verifyPin = parseOptionalVerifyPin(c.req.raw);
+    const data = await context.services.admin.createLoginQrcode(verifyPin === undefined ? undefined : { verifyPin });
     return c.json(
       {
         code: 201,
@@ -350,7 +365,8 @@ const registerAppRoutes = <E extends { Bindings?: CloudflareBindings; Variables?
       throw new AppError(400, "missing_page_token", "二维码页面需要通过 ?token=ADMIN_TOKEN 打开。");
     }
 
-    const data = await context.services.admin.createLoginQrcode();
+    const verifyPin = parseOptionalVerifyPin(c.req.raw);
+    const data = await context.services.admin.createLoginQrcode(verifyPin === undefined ? undefined : { verifyPin });
     const svgMarkup = await QRCode.toString(getQrcodeRenderContent(data), {
       type: "svg",
       margin: 1,
@@ -378,6 +394,16 @@ const registerAppRoutes = <E extends { Bindings?: CloudflareBindings; Variables?
   app.get("/admin/bot/login/status/:sessionId", async (c) => {
     const context = resolveContext(c);
     const data = await context.services.admin.getLoginStatus(c.req.param("sessionId"));
+    return c.json({
+      code: 200,
+      data
+    });
+  });
+
+  app.post("/admin/bot/login/verify/:sessionId", async (c) => {
+    const context = resolveContext(c);
+    const verifyCode = validateVerifyCode(await parseJsonBody(c.req.raw));
+    const data = await context.services.admin.verifyLoginCode(c.req.param("sessionId"), verifyCode);
     return c.json({
       code: 200,
       data

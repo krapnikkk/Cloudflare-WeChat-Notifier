@@ -428,11 +428,12 @@ export class DefaultDeliveryService {
     }
 
     try {
-      await this.ilinkClient.sendMessage(bot, delivery.text);
+      const sendResult = await this.ilinkClient.sendMessage(bot, delivery.text);
+      const upstreamMessageId = sendResult?.messageId ?? null;
       if (bot.lastError !== null) {
         await this.botRepository.setLastError(null);
       }
-      await this.deliveryLogRepository.markDelivered(deliveryId, attempts, 200);
+      await this.deliveryLogRepository.markDelivered(deliveryId, attempts, 200, upstreamMessageId);
       return {
         outcome: "ack",
         deliveryStatus: "delivered",

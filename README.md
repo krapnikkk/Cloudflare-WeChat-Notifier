@@ -46,8 +46,8 @@ flowchart LR
 | 能力 | 说明 |
 |---|---|
 | Webhook 入站 | 通过 `POST /webhook/:source` 接收业务系统通知，校验后快速入队，立即返回 `202` |
-| iLink 协议封装 | 内置 `get_bot_qrcode`、`get_qrcode_status`、`getupdates`、`sendMessage`、`sendtyping` |
-| Bot 扫码登录 | 提供二维码会话创建、扫码状态轮询、登录结果持久化 |
+| iLink 协议封装 | 内置 `POST get_bot_qrcode`、`get_qrcode_status`（含 IDC 重定向、`verify_code` 配对码、动态 `baseurl`）、`getupdates`、`sendmessage`、`sendtyping`、`notifystart`/`notifystop` |
+| Bot 扫码登录 | 提供二维码会话创建、扫码状态轮询、手机 PIN 配对码校验与登录结果持久化 |
 | Bot 激活 | 首次登录后可主动执行激活，拿到 `context_token` 与 `get_updates_buf` |
 | 异步投递 | 通过 Cloudflare Queues 解耦入站和发信，支持失败重试 |
 | 敏感信息加密 | `bot_token`、`ilink_user_id`、`context_token` 等敏感字段入库前使用 AES-GCM 加密 |
@@ -113,7 +113,7 @@ flowchart LR
    npm run deploy:all
    ```
 
-   （等价于 `npx wrangler d1 migrations apply DB --remote && npx wrangler deploy`。）保存后手动触发一次重新部署，即可自动执行 `migrations/0001_init.sql` 与 `migrations/0002_indexes.sql`。
+   （等价于 `npx wrangler d1 migrations apply DB --remote && npx wrangler deploy`。）保存后手动触发一次重新部署，即可自动执行 `migrations/` 下的全部 D1 迁移脚本（`0001_init.sql`、`0002_indexes.sql`、`0003_ilink_protocol_v2.sql`）。
 
 4. **验证并开始使用**：
    - 访问 `https://<your-worker>.workers.dev/healthz`，确认返回 `"database": "ok"`、`"queue": "configured"`；
@@ -235,7 +235,11 @@ npm run deploy:all
 | `ADMIN_TOKEN` | Secret | 是 | 保护 `/admin/*` 和 `/api/*` 接口 |
 | `WEBHOOK_SHARED_TOKEN` | Secret | 是 | 校验 `/webhook/:source` 请求头中的 `X-Webhook-Token` |
 | `BOT_STATE_ENC_KEY` | Secret | 是 | 加密 D1 中保存的敏感 bot 信息 |
-| `ILINK_BASE_URL` | Variable | 否 | iLink API 地址，默认 `https://ilinkai.weixin.qq.com` |
+| `ILINK_BASE_URL` | Variable | 否 | iLink API 默认地址，默认 `https://ilinkai.weixin.qq.com`（登录确认后优先使用服务端返回的动态 `baseurl`） |
+| `ILINK_CHANNEL_VERSION` | Variable | 否 | 上报给 iLink 的接口版本号，默认 `2.4.10`（自动编码 `iLink-App-ClientVersion`） |
+| `ILINK_BOT_AGENT` | Variable | 否 | 上报在 `base_info.bot_agent` 中的客户端标识，默认 `OpenClaw` |
+| `ILINK_ROUTE_TAG` | Variable | 否 | 可选环境路由请求头 `SKRouteTag` |
+| `ILINK_VERIFY_PIN` | Variable | 否 | 是否在取码时强制请求微信 PIN 校验（`true`/`false`，默认 `false`，用于提前联调） |
 | `KEEPALIVE_ENABLED` | Variable | 否 | 是否启用自动保活提醒，默认 `true` |
 | `KEEPALIVE_INTERVAL_HOURS` | Variable | 否 | 自动保活提醒间隔小时数，默认 `24` |
 | `KEEPALIVE_TEXT` | Variable | 否 | 自动保活提醒文本 |
@@ -289,8 +293,9 @@ http://127.0.0.1:8787/admin/deliveries/page?token=ADMIN_TOKEN&status=failed&limi
 | 方法 | 路径 | 鉴权方式 | 说明 |
 |---|---|---|---|
 | `GET` | `/healthz` | 无 | 健康检查，返回数据库和队列状态 |
-| `POST` | `/admin/bot/login/qrcode` | `Authorization: Bearer ADMIN_TOKEN` 或 `?token=` | 创建登录二维码会话 |
-| `GET` | `/admin/bot/login/status/:sessionId` | `Authorization: Bearer ADMIN_TOKEN` 或 `?token=` | 查询扫码状态 |
+| `POST` | `/admin/bot/login/qrcode` | `Authorization: Bearer ADMIN_TOKEN` 或 `?token=` | 创建登录二维码会话（支持 `?verifyPin=1` 强制触发 PIN 联调） |
+| `GET` | `/admin/bot/login/status/:sessionId` | `Authorization: Bearer ADMIN_TOKEN` 或 `?token=` | 查询扫码状态（自动处理 IDC 重定向、PIN 挑战与 `binded_redirect`） |
+| `POST` | `/admin/bot/login/verify/:sessionId` | `Authorization: Bearer ADMIN_TOKEN` 或 `?token=` | 提交微信手机端显示的数字配对码（PIN），JSON 传入 `verifyCode` |
 | `POST` | `/admin/bot/activate` | `Authorization: Bearer ADMIN_TOKEN` 或 `?token=` | 激活 bot，尝试获取 `context_token` |
 | `GET` | `/admin/bot/status` | `Authorization: Bearer ADMIN_TOKEN` 或 `?token=` | 查询当前 bot 状态 |
 | `GET` | `/admin/deliveries` | `Authorization: Bearer ADMIN_TOKEN` 或 `?token=` | 查询投递日志列表；支持 `page`（默认 `1`）和 `limit` |
@@ -351,7 +356,7 @@ curl "http://127.0.0.1:8787/admin/deliveries?token=ADMIN_TOKEN&limit=20&status=d
 | `src/storage/` | D1 仓储层 |
 | `src/lib/` | 加密、校验、页面模板、错误处理等基础能力 |
 | `src/queue/consumer.ts` | Queue 消费与重试流程 |
-| `migrations/` | D1 表结构与索引迁移（`0001_init.sql`、`0002_indexes.sql`） |
+| `migrations/` | D1 表结构与索引迁移（`0001_init.sql`、`0002_indexes.sql`、`0003_ilink_protocol_v2.sql`） |
 | `scripts/ci-deploy.mjs` | GitHub Actions 隐私脱敏迁移与部署脚本 |
 | `.github/workflows/ci.yml` | CI 检查与 `main` 分支自动部署工作流 |
 | `test/` | Vitest 测试用例 |

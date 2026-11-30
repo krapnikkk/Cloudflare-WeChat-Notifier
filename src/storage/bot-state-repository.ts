@@ -6,6 +6,7 @@ interface BotStateRow {
   bot_id: string;
   bot_token_ciphertext: string;
   ilink_user_id_ciphertext: string;
+  base_url: string | null;
   context_token_ciphertext: string | null;
   get_updates_buf_ciphertext: string | null;
   status: BotState["status"];
@@ -15,6 +16,7 @@ interface BotStateRow {
 
 interface BotStatusRow {
   bot_id: string;
+  base_url: string | null;
   status: BotState["status"];
   last_error: string | null;
   updated_at: string;
@@ -41,6 +43,7 @@ export class BotStateRepository {
         `
           SELECT
             bot_id,
+            base_url,
             status,
             last_error,
             updated_at
@@ -54,6 +57,7 @@ export class BotStateRepository {
       return {
         status: "not_logged_in",
         botId: null,
+        baseUrl: null,
         updatedAt: null,
         lastError: null
       };
@@ -62,6 +66,7 @@ export class BotStateRepository {
     return {
       status: row.status,
       botId: row.bot_id,
+      baseUrl: row.base_url ?? null,
       updatedAt: row.updated_at,
       lastError: row.last_error
     };
@@ -75,6 +80,7 @@ export class BotStateRepository {
             bot_id,
             bot_token_ciphertext,
             ilink_user_id_ciphertext,
+            base_url,
             context_token_ciphertext,
             get_updates_buf_ciphertext,
             status,
@@ -102,6 +108,7 @@ export class BotStateRepository {
       botId: row.bot_id,
       botToken: botToken ?? "",
       ilinkUserId: ilinkUserId ?? "",
+      baseUrl: row.base_url ?? null,
       contextToken,
       getUpdatesBuf,
       status: row.status,
@@ -114,11 +121,13 @@ export class BotStateRepository {
     botId: string;
     botToken: string;
     ilinkUserId: string;
+    baseUrl?: string | null;
   }): Promise<void> {
     await this.upsert({
       botId: input.botId,
       botToken: input.botToken,
       ilinkUserId: input.ilinkUserId,
+      baseUrl: input.baseUrl ?? null,
       contextToken: null,
       getUpdatesBuf: null,
       status: "logged_in",
@@ -203,16 +212,18 @@ export class BotStateRepository {
             bot_id,
             bot_token_ciphertext,
             ilink_user_id_ciphertext,
+            base_url,
             context_token_ciphertext,
             get_updates_buf_ciphertext,
             status,
             last_error,
             updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(singleton_key) DO UPDATE SET
             bot_id = excluded.bot_id,
             bot_token_ciphertext = excluded.bot_token_ciphertext,
             ilink_user_id_ciphertext = excluded.ilink_user_id_ciphertext,
+            base_url = excluded.base_url,
             context_token_ciphertext = excluded.context_token_ciphertext,
             get_updates_buf_ciphertext = excluded.get_updates_buf_ciphertext,
             status = excluded.status,
@@ -225,6 +236,7 @@ export class BotStateRepository {
         state.botId,
         botTokenCiphertext,
         ilinkUserIdCiphertext,
+        state.baseUrl ?? null,
         contextTokenCiphertext,
         getUpdatesBufCiphertext,
         state.status,

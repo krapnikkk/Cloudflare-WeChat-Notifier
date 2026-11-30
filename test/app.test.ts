@@ -17,6 +17,13 @@ const createServices = (): AppServices => ({
       botId: null,
       expiresAt: "2026-03-26T00:00:00.000Z"
     }),
+    verifyLoginCode: vi.fn().mockResolvedValue({
+      sessionId: "session-1",
+      status: "scanned",
+      botId: null,
+      expiresAt: "2026-03-26T00:00:00.000Z",
+      message: "配对码校验通过，请在手机微信上点击确认登录。"
+    }),
     activateBot: vi.fn().mockResolvedValue({
       status: "needs_activation",
       botId: "bot-1",
@@ -249,8 +256,55 @@ describe("app routes", () => {
     expect(body).toContain('aria-current="page"');
     expect(body).toContain('id="qr-countdown"');
     expect(body).toContain('id="qr-expired-overlay"');
+    expect(body).toContain('id="verify-pin-form"');
+    expect(body).toContain('id="verify-pin-input"');
+    expect(body).toContain('inputmode="numeric"');
+    expect(body).toContain('autocomplete="one-time-code"');
+    expect(body).toContain('pattern="[0-9]{1,16}"');
+    expect(body).toContain("/admin/bot/login/verify/");
+    expect(body).toContain("need_verifycode");
+    expect(body).toContain("verify_code_blocked");
+    expect(body).toContain("binded_redirect");
     const qrScript = body.match(/<script>([\s\S]*)<\/script>/)?.[1] ?? "";
     expect(() => new Function(qrScript)).not.toThrow();
+  });
+
+  it("should forward verifyPin query parameter and verify login PIN via POST", async () => {
+    const context = createContext();
+    const app = createApp(context);
+
+    const qrRes = await app.request("http://localhost/admin/bot/login/qrcode?verifyPin=1", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer admin-token"
+      }
+    });
+    expect(qrRes.status).toBe(201);
+    expect(context.services.admin.createLoginQrcode).toHaveBeenCalledWith({ verifyPin: true });
+
+    const verifyRes = await app.request("http://localhost/admin/bot/login/verify/session-1", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer admin-token",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ verifyCode: "123456" })
+    });
+    const verifyBody = (await verifyRes.json()) as { code: number; data: { status: string } };
+    expect(verifyRes.status).toBe(200);
+    expect(verifyBody.data.status).toBe("scanned");
+    expect(context.services.admin.verifyLoginCode).toHaveBeenCalledWith("session-1", "123456");
+
+    const badVerifyRes = await app.request("http://localhost/admin/bot/login/verify/session-1", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer admin-token",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ verifyCode: "   " })
+    });
+    expect(badVerifyRes.status).toBe(400);
+    expect(((await badVerifyRes.json()) as { error: string }).error).toBe("invalid_verify_code");
   });
 
   it("should render dashboard page via query token", async () => {
