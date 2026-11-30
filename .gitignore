@@ -4,5 +4,6 @@ coverage/
 dist/
 .dev.vars
 .env
+wrangler.deploy.toml
 npm-debug.log*
 

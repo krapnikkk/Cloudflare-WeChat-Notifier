@@ -148,6 +148,26 @@ npm run deploy
 
 部署成功后，你会得到一个 `https://<your-worker>.workers.dev` 地址。
 
+### 8. 可选：配置推送自动部署（GitHub Actions，不暴露个人资源 ID）
+
+项目自带 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)：
+- `pull_request` 仅执行 `typecheck` 和 `test`；
+- 推送到 `main`（或手动触发 `workflow_dispatch`）在检查通过后，自动应用远程 D1 迁移并部署 Worker；
+- `wrangler.toml` 在仓库中始终保持占位符，真实资源 ID 通过 GitHub Secrets 在构建时临时注入，日志中的 `*.workers.dev` 地址与邮箱会自动脱敏；Fork 仓库未配置 Secrets 时会自动跳过部署。
+
+在 GitHub 仓库的 **Settings → Secrets and variables → Actions → Repository secrets** 添加以下必填项即可启用：
+
+| Secret 名称 | 必填 | 说明 |
+|---|---|---|
+| `CLOUDFLARE_API_TOKEN` | 是 | Cloudflare Account API Token（最小权限：`Workers: Editor`（或旧版 `Workers Scripts: Edit`）、`D1: Edit`、`Queues: Edit`、`Account Settings: Read`） |
+| `CLOUDFLARE_ACCOUNT_ID` | 是 | Cloudflare Account ID |
+| `CLOUDFLARE_D1_DATABASE_ID` | 是 | D1 数据库 ID（UUID） |
+| `CF_WORKER_NAME` | 否 | 自定义 Worker 名称（默认 `ilink-cloudflare`） |
+| `CF_D1_DATABASE_NAME` | 否 | 自定义 D1 数据库名称（默认 `ilink-cloudflare`） |
+| `CF_QUEUE_NAME` | 否 | 自定义 Queue 名称（默认 `ilink-notification-queue`） |
+
+> 业务运行时 Secrets（`ADMIN_TOKEN`、`WEBHOOK_SHARED_TOKEN`、`BOT_STATE_ENC_KEY`）仍保存在 Cloudflare Workers 中，无需重复配置到 GitHub；`wrangler deploy` 不会删除已存在的 Cloudflare Secrets。
+
 ---
 
 ## 配置项说明
